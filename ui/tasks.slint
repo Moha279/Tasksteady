@@ -1,0 +1,102 @@
+import { ListView, ScrollView } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import { Data, Act, FormKind, ListRow } from "data.slint";
+import { Keyboard, Press, GroupHead, Icon, Label, Small, Panel, Nothing, Divider, Button, IconButton, StarButton, CheckBox, NameButton, LinkButton, Field } from "parts.slint";
+
+component ListButton inherits Press {
+    in property <ListRow> entry;
+    property <bool> current: Data.list == root.entry.key;
+    label: root.entry.title;
+    accessible-role: tab;
+    accessible-item-selected: root.current;
+    height: 37px;
+    background: root.current ? Theme.tint : root.hover ? #eef3f3 : transparent;
+    if root.current: Rectangle { x: 0; width: 4px; border-radius: 2px; background: Theme.kept; }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 9px;
+        cross-axis-alignment: center;
+        Icon { commands: root.entry.key == 0 ? Icons.inbox : root.entry.key == -1 ? Icons.calendar : root.entry.key == -2 ? Icons.check : root.entry.key == -3 ? Icons.trash : Icons.list; }
+        Label { text: root.entry.title; font-size: 15px; font-weight: root.current ? 700 : 600; horizontal-stretch: 1; min-width: 40px; }
+        if root.entry.count > 0: Small { text: root.entry.count; color: Theme.ink; font-size: 13px; font-weight: 600; font-family: Theme.number-font; }
+    }
+}
+
+export component Tasks inherits HorizontalLayout {
+    spacing: 14px;
+    property <bool> own: Data.list > 0;
+    property <bool> open: Data.list >= -1;
+    Rectangle {
+        width: 296px;
+        background: Theme.paper;
+        border-radius: 8px;
+        VerticalLayout {
+            padding: 14px;
+            padding-left: 16px;
+            padding-right: 16px;
+            ListView {
+                property <int> moves: Keyboard.moves;
+                changed moves => { self.content-y = Keyboard.follow(self.absolute-position, self.width, self.height, self.content-y, self.content-height); }
+                for row in Data.lists: VerticalLayout {
+                    if row.heading != "": HorizontalLayout {
+                        height: 46px;
+                        spacing: 8px;
+                        cross-axis-alignment: center;
+                        GroupHead { text: row.heading; folded: row.folded; inside: row.inside; clicked => { Act.fold(row.heading); } }
+                        if row.heading == "My lists": Button { text: "Add list"; clicked => { Act.add(FormKind.list, 0); } }
+                    }
+                    // A row without a title only carries the heading: the group is closed, or there is no own list yet.
+                    if row.title != "": ListButton { entry: row; clicked => { Act.open-list(row.key); } }
+                }
+            }
+        }
+    }
+    Panel {
+        heading: Data.list-title;
+        horizontal-stretch: 1;
+        note: Data.list == -3 ? "Deleted for good after 30 days" : "";
+        link: !root.open ? "" : Data.pinned == Data.list ? "Unpin" : "Pin on screen";
+        link-clicked => { Act.pin(Data.list); }
+        add: root.own ? "Edit or delete" : "";
+        add-clicked => { Act.edit(FormKind.list, Data.list); }
+        if root.open: HorizontalLayout {
+            spacing: 8px;
+            padding-bottom: 4px;
+            cross-axis-alignment: center;
+            line := Field {
+                label: "New task";
+                hint: "Write a task";
+                accepted => { Act.add-line(self.text); self.text = ""; }
+            }
+            Button { text: "Add task"; clicked => { if (line.text == "") { Act.add(FormKind.task, 0); } else { Act.add-line(line.text); line.text = ""; } } }
+        }
+        if Data.tasks.length == 0: Nothing { text: "Nothing here yet."; vertical-stretch: 1; }
+        if Data.tasks.length > 0: ListView {
+            property <int> moves: Keyboard.moves;
+            changed moves => { self.content-y = Keyboard.follow(self.absolute-position, self.width, self.height, self.content-y, self.content-height); }
+            for task[i] in Data.tasks: VerticalLayout {
+                padding-right: 10px;
+                if i > 0: Divider { }
+                HorizontalLayout {
+                    height: 37px;
+                    spacing: 7px;
+                    cross-axis-alignment: center;
+                    if Data.list != -3: CheckBox {
+                        tint: Theme.quadrant[task.quadrant];
+                        checked: task.done;
+                        label: task.title;
+                        clicked => { Act.finish-task(task.id, !task.done); }
+                    }
+                    if Data.list != -3: NameButton { text: task.title; done: task.done; clicked => { Act.edit(FormKind.task, task.id); } }
+                    if Data.list == -3: Label { text: task.title; horizontal-stretch: 1; min-width: 40px; }
+                    Small { text: task.due; color: task.late && !task.done ? Theme.late : Theme.soft; }
+                    Small { text: Data.priorities[task.quadrant - 1]; width: 138px; }
+                    if root.open: IconButton { icon: Icons.play; label: "Focus on " + task.title; clicked => { Act.focus-task(task.id); } }
+                    if root.open: StarButton { on: task.star; label: "Do " + task.title + " today"; clicked => { Act.star(task.id, !task.star); } }
+                    if Data.list == -3: LinkButton { text: "Restore"; clicked => { Act.restore(task.id); } }
+                }
+            }
+        }
+    }
+}

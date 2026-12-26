@@ -1,0 +1,136 @@
+# Tasksteady
+
+**Your whole day in one app. So light, you forget it is running.**
+
+Tasks, routines, goals, reading, notes and a focus timer for Windows 11. While it waits for you, it takes **3.9 MB of memory and 0% CPU**. No account, no cloud, no ads.
+
+[![Download for Windows](docs/images/download.svg)](https://github.com/Moha279/Tasksteady/releases/latest/download/Tasksteady-Setup.exe)
+
+![A tour: tick off two things on Home, start the timer from a task, look at Goals and Notes](docs/images/tour.gif)
+
+## Light enough to leave open all day
+
+Your to-do list should not slow down your computer. Tasksteady works when you need it and rests when you don't.
+
+- **3.9 MB of memory** while the timer waits on your screen.
+- **0% CPU** when nothing happens.
+- **Under 12 MB** with the main window open, even with 500 tasks and a year of history.
+- **About 7 MB to download**, and installed in a few seconds.
+- **No browser hidden inside.** It is written in Rust and draws its own windows with [Slint](https://slint.dev).
+
+<details>
+<summary>See the measurements</summary>
+
+Release build with 500 tasks and a year of days, on 26 December 2026. Memory is private memory, the part only Tasksteady uses.
+
+| Situation | Memory | CPU, one core |
+|---|---|---|
+| Timer window, idle | 3.9 MB | 0% |
+| Timer running, list and note floating | 7.8 MB | 0.07% |
+| Main window open, any page | 9 to 11.2 MB | mostly up to 0.17% |
+
+Short peaks happen: the highest five-second reading was 2.24%, on the Today page. In 45 one-second readings of that page, 42 were at or below 0.27% and the highest was 2.43%. Measure it yourself with `tools\measure.ps1`.
+
+</details>
+
+## What it does
+
+- **Home** shows how steady you are: one line with the share of your plan you did each day, by week or by month. Next to it is what is left for today.
+- **Today** has your routines on the left and a priority matrix on the right: urgent, important, both, neither.
+- **Focus** is a Pomodoro timer and a stopwatch. Press Start and go. You can pick a subject, a routine or a task, but you don't have to. Breaks start on a click or by themselves.
+- **Routines** can be a simple tick, a number of minutes, or pages of a book. The week table shows what you kept.
+- **Goals** are for this week, this quarter or the whole year. A goal can follow its tasks or a book.
+- **Notes** hold something for a moment. Copy it, then delete it.
+
+### Three things stay on top of your other apps
+
+![The floating timer, the floating list and a floating note](docs/images/floating.png)
+
+The timer, one list and one note can float above everything else. You can move them and make them see-through. The timer also shrinks to a thin line at the top of the screen; click the line to get it back.
+
+Press **Ctrl+Shift+Space** in any app to write down a task. End it with `!1` to `!4` to set the priority.
+
+<details>
+<summary>More pictures</summary>
+
+| | |
+|---|---|
+| ![Home](docs/images/home.png) | ![Today](docs/images/today.png) |
+| ![Tasks](docs/images/tasks.png) | ![Focus](docs/images/focus.png) |
+| ![Routines](docs/images/routines.png) | ![Goals](docs/images/goals.png) |
+
+</details>
+
+## Install
+
+[![Download for Windows](docs/images/download.svg)](https://github.com/Moha279/Tasksteady/releases/latest/download/Tasksteady-Setup.exe)
+
+1. Click the button and open the downloaded file.
+2. Click **Install**. A few seconds later Tasksteady opens. It needs no admin rights.
+
+You need Windows 11 on a normal 64-bit PC.
+
+**Windows may say "Windows protected your PC".** The installer has no paid signature yet, so Windows does not know it. Choose **More info**, then **Run anyway**. GitHub builds the installer from the code on this page; you can follow [each build](https://github.com/Moha279/Tasksteady/actions/workflows/release.yml). If you would rather build it yourself, use one of the two ways below.
+
+To update, do the same again, even while Tasksteady is open. Your data stays. To remove it, open Windows Settings, then Apps, and uninstall Tasksteady. Your tasks and notes are kept until you delete the folder `%APPDATA%\Tasksteady`.
+
+<details>
+<summary><b>Let your AI agent install it</b> (click to see the prompt)</summary>
+
+Do you use Claude Code, Codex, Copilot or another agent that can run commands on your PC? Copy this text and give it to the agent. It builds Tasksteady from the code.
+
+```text
+Install the app Tasksteady on this Windows 11 PC from its source code:
+https://github.com/Moha279/Tasksteady
+
+1. Check for git, Rust (cargo), the Visual Studio C++ build tools with a Windows SDK, and
+   PowerShell 7 (pwsh). List what is missing and ask me before you install anything. Use
+   winget for it: Git.Git, Rustlang.Rustup, Microsoft.VisualStudio.2022.BuildTools with the
+   C++ workload, Microsoft.PowerShell.
+2. Clone the repository into a folder I choose. If it is already there, run git pull
+   instead.
+3. In that folder run: cargo build --release
+4. If Tasksteady is running, ask me to choose Quit in its tray menu. Do not stop it
+   yourself.
+5. Run: pwsh tools\install.ps1
+6. Start Tasksteady from the Start menu and tell me if it opened.
+
+Never change or delete anything in %APPDATA%\Tasksteady. That is where my data is. If a step
+fails, show me the error and stop.
+```
+
+</details>
+
+<details>
+<summary><b>Build it yourself</b></summary>
+
+You need git, [Rust](https://rustup.rs) with the Visual Studio C++ build tools, and [PowerShell 7](https://aka.ms/powershell).
+
+```powershell
+git clone https://github.com/Moha279/Tasksteady
+cd Tasksteady
+cargo build --release
+pwsh tools\install.ps1
+```
+
+To update, choose Quit in the tray menu, run `git pull`, then repeat the last two lines. To remove it, turn off "Start with Windows" and choose Quit in the tray menu. Then delete `%LOCALAPPDATA%\Programs\Tasksteady` and the Start menu entry.
+
+</details>
+
+## Your data stays with you
+
+Everything is in one file on your computer: `%APPDATA%\Tasksteady\tasksteady.db`. The app has no server and sends nothing.
+
+Each day it makes a copy in `%APPDATA%\Tasksteady\backups` and keeps the newest seven. To go back to a copy:
+
+1. Quit Tasksteady from the tray menu.
+2. Move `tasksteady.db`, `tasksteady.db-wal` and `tasksteady.db-shm` to another folder.
+3. Copy the file you want from `backups` and name it `tasksteady.db`.
+
+## Take part
+
+Found a bug or have an idea? [Open an issue](https://github.com/Moha279/Tasksteady/issues). To change something yourself, fork the project and send a pull request. [CONTRIBUTING.md](CONTRIBUTING.md) explains how the code is laid out and how to try it on sample data.
+
+## Licence
+
+[GPL-3.0](LICENSE). You may use, change and share Tasksteady. If you share a changed version, share its code under the same licence. Slint is used under GPL-3.0 as well.

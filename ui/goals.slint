@@ -1,0 +1,149 @@
+import { ListView, ScrollView } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import { Data, Act, FormKind, GoalRow, QuarterRow } from "data.slint";
+import { Keyboard, Label, Small, Panel, Nothing, Divider, Button, IconButton, LinkButton, CheckBox, NameButton, ProgressLine, HeadMark } from "parts.slint";
+
+// One picture per quarter: a square per day, Monday on top. A click or the arrow keys pick a day.
+component DaySquares inherits Rectangle {
+    in property <QuarterRow> quarter;
+    width: 154px;
+    height: 77px;
+    accessible-role: image;
+    accessible-label: root.quarter.title + ". " + Data.day-line;
+    Image { source: root.quarter.picture; width: 100%; height: 100%; }
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == Key.LeftArrow) { Act.step-day(-7); return accept; }
+            if (event.text == Key.RightArrow) { Act.step-day(7); return accept; }
+            if (event.text == Key.UpArrow) { Act.step-day(-1); return accept; }
+            if (event.text == Key.DownArrow) { Act.step-day(1); return accept; }
+            reject
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { Act.pick-day(root.quarter.number, floor(self.mouse-x / 11px), floor(self.mouse-y / 11px)); }
+        }
+    }
+    if keys.has-focus: Rectangle { x: -4px; y: -4px; width: parent.width + 8px; height: parent.height + 8px; border-width: 2px; border-color: Theme.kept; border-radius: 5px; }
+}
+
+component Goal inherits HorizontalLayout {
+    in property <GoalRow> goal;
+    min-height: 34px;
+    spacing: 7px;
+    cross-axis-alignment: center;
+    CheckBox { checked: root.goal.done; label: root.goal.title; clicked => { Act.finish-goal(root.goal.id, !root.goal.done); } }
+    NameButton { text: root.goal.title; bold: !root.goal.done; done: root.goal.done; wraps: true; clicked => { Act.edit(FormKind.goal, root.goal.id); } }
+    if root.goal.move != "": LinkButton { text: root.goal.move; clicked => { Act.move-goal(root.goal.id); } }
+    if root.goal.note != "": Small { text: root.goal.note; font-family: Theme.number-font; }
+    if root.goal.bar: ProgressLine { width: 80px; value: root.goal.value; }
+}
+
+export component Goals inherits HorizontalLayout {
+    spacing: 14px;
+    VerticalLayout {
+        width: 296px;
+        spacing: 14px;
+        Panel {
+            heading: "This week";
+            add: "Add goal";
+            add-clicked => { Act.add(FormKind.week-goal, 0); }
+            vertical-stretch: 0;
+            if Data.week-goals.length == 0: Nothing { text: "What do you want to reach this week?"; }
+            // Shows up to 6 goals; more of them scroll.
+            if Data.week-goals.length > 0: ListView {
+                property <int> moves: Keyboard.moves;
+                height: min(Data.week-goals.length, 6) * 38px;
+                changed moves => { self.content-y = Keyboard.follow(self.absolute-position, self.width, self.height, self.content-y, self.content-height); }
+                for goal[i] in Data.week-goals: VerticalLayout {
+                    padding-right: 8px;
+                    Rectangle { height: 1px; background: i > 0 ? Theme.line : transparent; }
+                    HorizontalLayout {
+                        height: 37px;
+                        spacing: 7px;
+                        cross-axis-alignment: center;
+                        CheckBox { checked: goal.done; label: goal.title; clicked => { Act.finish-week-goal(goal.id, !goal.done); } }
+                        NameButton { text: goal.title; done: goal.done; clicked => { Act.edit(FormKind.week-goal, goal.id); } }
+                    }
+                }
+            }
+        }
+        Panel {
+            heading: "Wishes";
+            add: "Add wish";
+            add-clicked => { Act.add(FormKind.wish, 0); }
+            vertical-stretch: 1;
+            if Data.wishes.length == 0: Nothing { text: "Things you would love to do one day."; vertical-stretch: 1; }
+            if Data.wishes.length > 0: ListView {
+                property <int> moves: Keyboard.moves;
+                changed moves => { self.content-y = Keyboard.follow(self.absolute-position, self.width, self.height, self.content-y, self.content-height); }
+                for wish[i] in Data.wishes: VerticalLayout {
+                    padding-right: 8px;
+                    if i > 0: Divider { }
+                    HorizontalLayout {
+                        height: 37px;
+                        cross-axis-alignment: center;
+                        NameButton { text: wish.title; clicked => { Act.edit(FormKind.wish, wish.id); } }
+                        LinkButton { text: "Make it a goal"; clicked => { Act.promote(wish.id); } }
+                    }
+                }
+            }
+        }
+    }
+    Rectangle {
+        horizontal-stretch: 1;
+        background: Theme.paper;
+        border-radius: 8px;
+        VerticalLayout {
+            padding: 14px;
+            padding-left: 16px;
+            padding-right: 6px;
+            spacing: 6px;
+            HorizontalLayout {
+                height: 30px;
+                spacing: 6px;
+                padding-right: 10px;
+                cross-axis-alignment: center;
+                HeadMark { }
+                Label { text: Data.year; font-size: 17px; font-weight: 700; overflow: clip; }
+                if Data.earlier: IconButton { icon: Icons.back; label: "Earlier year"; clicked => { Act.turn-year(-1); } }
+                if Data.later: IconButton { icon: Icons.next; label: "Later year"; clicked => { Act.turn-year(1); } }
+                Rectangle { horizontal-stretch: 1; }
+                Small { text: Data.totals; }
+            }
+            Text { text: Data.day-line; color: Theme.soft; font-size: 13px; wrap: word-wrap; }
+            ScrollView {
+                VerticalLayout {
+                    alignment: start;
+                    padding-right: 10px;
+                    for quarter[q] in Data.quarters: VerticalLayout {
+                        if q > 0: Divider { }
+                        HorizontalLayout {
+                            padding-top: 11px;
+                            padding-bottom: 11px;
+                            spacing: 16px;
+                            VerticalLayout {
+                                width: 158px;
+                                alignment: start;
+                                spacing: 6px;
+                                Label { text: quarter.title; font-size: 15px; color: quarter.current ? Theme.kept : Theme.ink; font-weight: quarter.current ? 700 : 600; }
+                                if quarter.number > 0: HorizontalLayout { alignment: start; DaySquares { quarter: quarter; } }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: start;
+                                for goal in quarter.goals: Goal { goal: goal; }
+                                if quarter.open: HorizontalLayout {
+                                    padding-top: 4px;
+                                    alignment: start;
+                                    Button { text: "Add goal"; clicked => { Act.add(FormKind.goal, quarter.number); } }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

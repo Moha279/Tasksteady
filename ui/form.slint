@@ -1,0 +1,208 @@
+import { Theme, Icons } from "theme.slint";
+import { Form, FormKind, Data } from "data.slint";
+import { Press, Label, Small, Button, LinkButton, Field, Options, Select } from "parts.slint";
+import { Calendar } from "calendar.slint";
+
+component Question inherits VerticalLayout {
+    in property <string> text;
+    spacing: 5px;
+    Small { text: root.text; font-size: 13px; }
+    @children
+}
+
+// One form for everything that can be added or edited.
+export component FormDialog inherits Rectangle {
+    property <bool> sure;
+    property <bool> named: Form.kind != FormKind.log-pages;
+    background: #12282a59;
+    // A click beside the form closes it, like Cancel.
+    TouchArea { clicked => { Form.cancel(); } }
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == Key.Escape) { Form.cancel(); return accept; }
+            reject
+        }
+        Rectangle {
+            width: 440px;
+            height: content.preferred-height;
+            background: Theme.paper;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: Theme.edge;
+            TouchArea { }
+            content := VerticalLayout {
+                padding: 20px;
+                padding-left: 22px;
+                padding-right: 22px;
+                spacing: 14px;
+                Label { text: Form.heading; font-size: 18px; font-weight: 600; }
+
+                if root.named: Question {
+                    text: Form.kind == FormKind.routine ? "What do you want to do?" : Form.kind == FormKind.book ? "Title" : Form.kind == FormKind.task ? "Task" : Form.kind == FormKind.wish ? "Wish" : Form.kind == FormKind.list ? "Name" : "Goal";
+                    Field {
+                        label: parent.text;
+                        text <=> Form.name;
+                        hint: Form.kind == FormKind.routine ? "For example: Exercise" : "";
+                        accepted => { Form.save(); }
+                        first: true;
+                    }
+                }
+
+                if Form.kind == FormKind.task: Question {
+                    text: "Priority";
+                    Options { options: [Data.priorities[0], Data.priorities[1]]; picked <=> Form.priority; }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        for i in [2, 3]: Press {
+                            label: Data.priorities[i];
+                            accessible-role: radio-button;
+                            accessible-checkable: true;
+                            accessible-checked: Form.priority == i;
+                            height: 32px;
+                            border-width: 1px;
+                            ring: Theme.ink;
+                            border-color: Form.priority == i ? Theme.kept : Theme.edge;
+                            background: Form.priority == i ? Theme.kept : self.hover ? Theme.tint : Theme.paper;
+                            clicked => { Form.priority = i; }
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                Label { text: Data.priorities[i]; font-size: 13.5px; color: Form.priority == i ? white : Theme.ink; overflow: clip; }
+                            }
+                        }
+                    }
+                }
+                if Form.kind == FormKind.task: Question {
+                    text: "List";
+                    Select { what: "List"; options: Form.lists; picked <=> Form.list; }
+                }
+                if Form.kind == FormKind.task: Question {
+                    text: "Due date, if it has one";
+                    HorizontalLayout {
+                        spacing: 6px;
+                        cross-axis-alignment: center;
+                        Button { text: "Today"; clicked => { Form.due-in(0); } }
+                        Button { text: "Tomorrow"; clicked => { Form.due-in(1); } }
+                        Button { text: "Pick a day"; clicked => { calendar.show(); } }
+                        Label {
+                            text: Form.has-due ? Form.date-text(Form.due) : "No date";
+                            color: Form.has-due ? Theme.ink : Theme.soft;
+                            horizontal-alignment: right;
+                            horizontal-stretch: 1;
+                        }
+                        if Form.has-due: LinkButton { text: "Remove"; clicked => { Form.has-due = false; } }
+                    }
+                }
+                if Form.kind == FormKind.task: Question {
+                    text: "Helps this goal";
+                    Select { what: "Goal"; options: Form.goals; picked <=> Form.goal; }
+                }
+
+                if Form.kind == FormKind.routine: Question {
+                    text: "When";
+                    Options { options: ["Morning", "Day", "Evening"]; picked <=> Form.part; }
+                }
+                if Form.kind == FormKind.routine: Question {
+                    text: "Which days";
+                    HorizontalLayout {
+                        spacing: 6px;
+                        for on[i] in Form.days: Press {
+                            label: Data.days[i];
+                            accessible-role: checkbox;
+                            accessible-checkable: true;
+                            accessible-checked: on;
+                            height: 32px;
+                            horizontal-stretch: 1;
+                            border-width: 1px;
+                            ring: Theme.ink;
+                            border-color: on ? Theme.kept : Theme.edge;
+                            background: on ? Theme.kept : self.hover ? Theme.tint : Theme.paper;
+                            clicked => { on = !on; }
+                            Label { text: Data.days[i]; font-size: 13.5px; color: on ? white : Theme.ink; horizontal-alignment: center; }
+                        }
+                    }
+                }
+                if Form.kind == FormKind.routine: Question {
+                    text: "How do you measure it?";
+                    Options { options: ["Just tick it off", "Minutes", "Pages"]; picked <=> Form.measure; }
+                }
+                if Form.kind == FormKind.routine && Form.measure > 0: Question {
+                    text: Form.measure == 1 ? "How many minutes each day?" : "How many pages each day?";
+                    Field { label: parent.text; text <=> Form.amount; kind: number; accepted => { Form.save(); } }
+                }
+                if Form.kind == FormKind.routine && Form.measure == 1: Question {
+                    text: "Also count focus time on tasks from this list";
+                    Select { what: "List"; options: Form.lists; picked <=> Form.list; }
+                }
+                if (Form.kind == FormKind.routine && Form.measure == 2) || Form.kind == FormKind.goal: Question {
+                    text: Form.kind == FormKind.goal ? "Measure it by" : "Which book";
+                    Select { what: "Book"; options: Form.books; picked <=> Form.book; }
+                }
+
+                if Form.kind == FormKind.book: Question {
+                    text: "Pages in total";
+                    Field { label: parent.text; text <=> Form.total; kind: number; accepted => { Form.save(); } }
+                }
+                if Form.kind == FormKind.book: Question {
+                    text: "I am on page";
+                    Field { label: parent.text; text <=> Form.page; kind: number; accepted => { Form.save(); } }
+                }
+                if Form.kind == FormKind.book && Form.id == 0: Question {
+                    text: "Pages per day. Fill this in to get a daily routine.";
+                    Field { label: parent.text; text <=> Form.per-day; hint: "Optional"; kind: number; accepted => { Form.save(); } }
+                }
+
+                if Form.kind == FormKind.goal && Form.id == 0: Question {
+                    text: "For which time";
+                    Select { what: "Time"; options: Form.quarters; picked <=> Form.quarter; }
+                }
+
+                if Form.kind == FormKind.log-pages: Question {
+                    text: "How many pages did you read?";
+                    Field { label: parent.text; text <=> Form.amount; kind: number; accepted => { Form.save(); } first: true; }
+                }
+
+                if Form.error != "": Text {
+                    text: Form.error;
+                    color: Theme.late;
+                    font-size: 13.5px;
+                    wrap: word-wrap;
+                    accessible-role: text;
+                    accessible-label: self.text;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    padding-top: 4px;
+                    cross-axis-alignment: center;
+                    if Form.id != 0: LinkButton {
+                        text: root.sure ? "Click again to delete for good" : "Delete";
+                        tint: Theme.late;
+                        clicked => {
+                            // Tasks go to the trash. Everything else is gone, so it asks once more.
+                            if (root.sure || Form.kind == FormKind.task) { Form.delete(); } else { root.sure = true; }
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Button { text: "Cancel"; clicked => { Form.cancel(); } }
+                    Button { text: Form.save-text; main: true; clicked => { Form.save(); } }
+                }
+            }
+        }
+    }
+    calendar := PopupWindow {
+        x: (root.width - 280px) / 2;
+        y: (root.height - 306px) / 2;
+        width: 280px;
+        height: 306px;
+        close-policy: close-on-click-outside;
+        month := Calendar {
+            date: Form.due;
+            picked => { Form.due = month.date; Form.has-due = true; calendar.close(); }
+            canceled => { calendar.close(); }
+        }
+        // Too early in `init`: a popup drops the focus while it opens.
+        opening := Timer { interval: 1ms; triggered => { opening.running = false; month.focus(); } }
+    }
+}

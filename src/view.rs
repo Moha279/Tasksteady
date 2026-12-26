@@ -1,0 +1,962 @@
+//! Turns stored data into the rows the windows show.
+
+use crate::{AxisMark, Bar, BookRow, CheckRow, Date, DayPoint, Figure, GoalRow, ListRow, Mark, NoteRow, PinRow, RoutineRow, SessionRow, SubjectRow, TaskRow, WeekLine};
+use chrono::{Datelike, Days, Months, NaiveDateTime, TimeDelta};
+use tasksteady::day::{Day, Quarter, logical_day, week_start};
+use tasksteady::db::Db;
+use tasksteady::focus::{Source, Target};
+use tasksteady::routines::{Kind, Part, Routine, RoutineToday};
+use tasksteady::score::DayScore;
+use tasksteady::settings::PinnedList;
+use tasksteady::tasks::{ListRef, Task};
+use tasksteady::{focus, goals, notes, reading, routines, score, subjects, tasks};
+use rusqlite::Result;
+use slint::{Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
+
+pub const INBOX: i32 = 0;
+pub const NEXT7: i32 = -1;
+pub const DONE: i32 = -2;
+pub const TRASH: i32 = -3;
+
+pub fn to_date(day: Day) -> Date {
+    Date { year: day.year(), month: day.month() as i32, day: day.day() as i32 }
+}
+
+/// Every date in the form comes from `to_date` or from one of its months, so it exists.
+pub fn from_date(date: Date) -> Day {
+    Day::from_ymd_opt(date.year, date.month as u32, date.day as u32).unwrap_or_default()
+}
+
+pub fn moved(day: Day, months: i32, days: i32) -> Day {
+    let step = Months::new(months.unsigned_abs());
+    let month = if months < 0 { day.checked_sub_months(step) } else { day.checked_add_months(step) };
+    month.and_then(|d| d.checked_add_signed(TimeDelta::days(days as i64))).unwrap_or(day)
+}
+
+pub fn long_date(day: Day) -> String {
+    day.format("%A, %-d %B").to_string()
+}
+
+/// "Today", "Tomorrow", a weekday within the next 7 days, otherwise a date.
+pub fn day_text(day: Day, today: Day) -> String {
+    match (day - today).num_days() {
+        0 => "Today".into(),
+        1 => "Tomorrow".into(),
+        2..=6 => day.format("%a").to_string(),
+        _ if day.year() == today.year() => day.format("%-d %b").to_string(),
+        _ => day.format("%-d %b %Y").to_string(),
+    }
+}
+
+fn task_row(t: &Task, today: Day) -> TaskRow {
+    TaskRow {
+        id: t.id as i32,
+        title: (&t.title).into(),
+        quadrant: t.quadrant as i32,
+        due: t.due.map(|d| day_text(d, today)).unwrap_or_default().into(),
+        late: t.due.is_some_and(|d| d < today),
+        done: t.done_day.is_some(),
+        star: t.star,
+    }
+}
+
+/// `key` as in `Data.list`: the constants above, or the number of an own list.
+pub fn list_ref(key: i32) -> ListRef {
+    match key {
+        INBOX => ListRef::Inbox,
+        NEXT7 => ListRef::Next7,
+        DONE => ListRef::Done,
+        TRASH => ListRef::Trash,
+        own => ListRef::Own(own as i64),
+    }
+}
+
+pub fn task_rows(db: &Db, key: i32, today: Day) -> Result<Vec<TaskRow>> {
+    Ok(tasks::in_list(db, &list_ref(key), today)?.iter().map(|t| task_row(t, today)).collect())
+}
+
+pub fn list_rows(db: &Db, today: Day) -> Result<Vec<ListRow>> {
+    let row = |key: i32, title: &str, heading: &str| -> Result<ListRow> {
+        let count = if key >= NEXT7 { tasks::in_list(db, &list_ref(key), today)?.len() as i32 } else { 0 };
+        Ok(ListRow { key, title: title.into(), heading: heading.into(), count, ..Default::default() })
+    };
+    let mut rows = vec![row(INBOX, "Inbox", "")?, row(NEXT7, "Next 7 days", "")?];
+    let own = tasks::lists(db)?;
+    if own.is_empty() {
+        rows.push(ListRow { heading: "My lists".into(), ..Default::default() });
+    }
+    for (i, (id, name)) in own.iter().enumerate() {
+        rows.push(row(*id as i32, name, if i == 0 { "My lists" } else { "" })?);
+    }
+    rows.push(row(DONE, "Done", "Finished")?);
+    rows.push(row(TRASH, "Trash", "")?);
+    Ok(rows)
+}
+
+pub fn boxes(db: &Db, today: Day) -> Result<[Vec<TaskRow>; 4]> {
+    Ok(tasks::matrix(db)?.map(|tasks| tasks.iter().map(|t| task_row(t, today)).collect()))
+}
+
+pub fn pin_rows(db: &Db, list: PinnedList, today: Day) -> Result<Vec<PinRow>> {
+    let (tasks, routines) = match list {
+        PinnedList::Today => (tasks::pinned_today(db, today)?, routines::due_on(db, today)?),
+        other => (tasks::in_list(db, &list_ref(pin_key(Some(other))), today)?, Vec::new()),
+    };
+    let task = |t: &Task| PinRow { is_task: true, task: task_row(t, today), routine: RoutineRow::default() };
+    let routine = |r: &RoutineToday| PinRow { is_task: false, task: TaskRow::default(), routine: routine_row(r, "".into()) };
+    Ok(tasks.iter().map(task).chain(routines.iter().filter(|r| !r.done).map(routine)).collect())
+}
+
+/// The lists that can be pinned, with their names.
+pub fn pin_choices(db: &Db) -> Result<(Vec<String>, Vec<PinnedList>)> {
+    let first = [("Today", PinnedList::Today), ("Inbox", PinnedList::Inbox), ("Next 7 days", PinnedList::Next7)];
+    let own = tasks::lists(db)?.into_iter().map(|(id, name)| (name, PinnedList::Own(id)));
+    Ok(first.into_iter().map(|(name, list)| (name.to_string(), list)).chain(own).unzip())
+}
+
+/// As in `Data.pinned`.
+pub fn pin_key(list: Option<PinnedList>) -> i32 {
+    match list {
+        None => -100,
+        Some(PinnedList::Today) => -9,
+        Some(PinnedList::Inbox) => INBOX,
+        Some(PinnedList::Next7) => NEXT7,
+        Some(PinnedList::Own(id)) => id as i32,
+    }
+}
+
+fn part_name(part: Part) -> SharedString {
+    match part {
+        Part::Morning => "Morning",
+        Part::Day => "Day",
+        Part::Evening => "Evening",
+    }
+    .into()
+}
+
+fn routine_row(r: &RoutineToday, heading: SharedString) -> RoutineRow {
+    let (kind, book) = match r.routine.kind {
+        Kind::Tick => (0, None),
+        Kind::Minutes { .. } => (1, None),
+        Kind::Pages { book_id, .. } => (2, book_id),
+    };
+    RoutineRow {
+        id: r.routine.id as i32,
+        title: (&r.routine.title).into(),
+        heading,
+        kind,
+        amount: r.amount as i32,
+        target: r.target as i32,
+        done: r.done,
+        book: book.unwrap_or_default() as i32,
+        ..Default::default()
+    }
+}
+
+pub fn routine_rows(db: &Db, today: Day) -> Result<Vec<RoutineRow>> {
+    let mut last = None;
+    let rows = routines::due_on(db, today)?;
+    Ok(rows
+        .iter()
+        .map(|r| {
+            let part = r.routine.part;
+            let heading = if last.replace(part) == Some(part) { "".into() } else { part_name(part) };
+            routine_row(r, heading)
+        })
+        .collect())
+}
+
+/// The parts of a row that `fold` needs.
+pub struct Head<'a> {
+    heading: &'a SharedString,
+    title: &'a mut SharedString,
+    folded: &'a mut bool,
+    inside: &'a mut i32,
+}
+
+pub trait Grouped {
+    fn head(&mut self) -> Head<'_>;
+}
+
+macro_rules! grouped {
+    ($($row:ty),*) => {$(
+        impl Grouped for $row {
+            fn head(&mut self) -> Head<'_> {
+                Head { heading: &self.heading, title: &mut self.title, folded: &mut self.folded, inside: &mut self.inside }
+            }
+        }
+    )*};
+}
+grouped!(ListRow, RoutineRow, WeekLine);
+
+/// Counts the rows of each group and leaves only the heading of the closed ones.
+pub fn fold<T: Grouped>(rows: Vec<T>, closed: impl Fn(&str) -> bool) -> Vec<T> {
+    let mut shown: Vec<T> = Vec::with_capacity(rows.len());
+    let mut group = None;
+    for mut row in rows {
+        let head = row.head();
+        if !head.heading.is_empty() {
+            *head.inside = !head.title.is_empty() as i32;
+            *head.folded = closed(head.heading);
+            if *head.folded {
+                *head.title = SharedString::default();
+            }
+            group = Some(shown.len());
+        } else if let Some(first) = group {
+            let first: Head = shown[first].head();
+            *first.inside += 1;
+            if *first.folded {
+                continue;
+            }
+        }
+        shown.push(row);
+    }
+    shown
+}
+
+pub fn week_lines(db: &Db, today: Day) -> Result<Vec<WeekLine>> {
+    let due = routines::due_on(db, today)?;
+    let mut last = None;
+    let rows = routines::week(db, today)?;
+    Ok(rows
+        .iter()
+        .map(|row| {
+            let r = &row.routine;
+            let marks: Vec<Mark> = row
+                .marks
+                .iter()
+                .map(|m| match m {
+                    routines::Mark::Kept => Mark::Kept,
+                    routines::Mark::Missed => Mark::Missed,
+                    routines::Mark::Open => Mark::Open,
+                    routines::Mark::Planned => Mark::Planned,
+                    routines::Mark::Off => Mark::Off,
+                })
+                .collect();
+            WeekLine {
+                id: r.id as i32,
+                title: (&r.title).into(),
+                heading: if last.replace(r.part) == Some(r.part) { "".into() } else { part_name(r.part) },
+                note: match r.kind {
+                    Kind::Tick => "".into(),
+                    Kind::Minutes { target, .. } => format!("{target} min").into(),
+                    Kind::Pages { target, .. } => format!("{target} pages").into(),
+                },
+                tick: r.kind == Kind::Tick,
+                amount: due
+                    .iter()
+                    .find(|d| d.routine.id == r.id)
+                    .map(|d| format!("{}/{}", d.amount, d.target))
+                    .unwrap_or_default()
+                    .into(),
+                marks: ModelRc::new(VecModel::from(marks)),
+                ..Default::default()
+            }
+        })
+        .collect())
+}
+
+pub fn weekday(today: Day) -> i32 {
+    (today - week_start(today)).num_days() as i32
+}
+
+pub fn book_rows(db: &Db, finished: bool) -> Result<Vec<BookRow>> {
+    let row = |b: reading::Book| BookRow {
+        id: b.id as i32,
+        title: b.title.into(),
+        page: b.page as i32,
+        total: b.total as i32,
+    };
+    Ok(reading::books(db, finished)?.into_iter().map(row).collect())
+}
+
+pub fn week_goal_rows(db: &Db, today: Day) -> Result<Vec<CheckRow>> {
+    let row = |g: goals::WeekGoal| CheckRow { id: g.id as i32, title: g.title.into(), done: g.done_day.is_some() };
+    Ok(goals::week_goals(db, today)?.into_iter().map(row).collect())
+}
+
+pub fn wish_rows(db: &Db) -> Result<Vec<CheckRow>> {
+    let row = |(id, title): (i64, String)| CheckRow { id: id as i32, title: title.into(), done: false };
+    Ok(goals::wishes(db)?.into_iter().map(row).collect())
+}
+
+pub fn goal_rows(db: &Db, q: Quarter, today: Day) -> Result<Vec<GoalRow>> {
+    let row = |g: goals::Goal| {
+        let progress = goals::progress(db, &g)?;
+        let done = g.done_day.is_some();
+        let unit = if g.book_id.is_some() { "pages" } else { "tasks" };
+        let over = !done && q.last_day() < today;
+        Ok(GoalRow {
+            id: g.id as i32,
+            title: g.title.into(),
+            done,
+            bar: done || progress.is_some(),
+            value: if done { 1.0 } else { progress.map_or(0.0, |(part, all)| part as f32 / all as f32) },
+            note: match progress {
+                _ if done => "Reached".into(),
+                Some((part, all)) => format!("{part} of {all} {unit}").into(),
+                None => "No tasks linked yet".into(),
+            },
+            r#move: match q.next() {
+                _ if !over => "".into(),
+                Quarter { year, q: 0 } => format!("Move to {year}").into(),
+                next => format!("Move to {}", next.label()).into(),
+            },
+        })
+    };
+    goals::in_quarter(db, q)?.into_iter().map(row).collect()
+}
+
+/// One square of the year. Seven in a row make one column, Monday on top.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Cell {
+    Blank,
+    Future,
+    Empty,
+    Band(u8),
+}
+
+pub fn quarter_cells(q: Quarter, days: &[score::DayScore], today: Day) -> Vec<Cell> {
+    let before = std::iter::repeat_n(Cell::Blank, weekday(q.first_day()) as usize);
+    let cell = |day: Day| match days.binary_search_by_key(&day, |s| s.day) {
+        _ if day > today => Cell::Future,
+        Ok(i) => score::band(days[i].kept, days[i].planned).map_or(Cell::Empty, Cell::Band),
+        Err(_) => Cell::Empty,
+    };
+    before.chain(q.first_day().iter_days().take_while(|d| *d <= q.last_day()).map(cell)).collect()
+}
+
+/// The day drawn at a place in the squares of a quarter.
+pub fn day_at(q: Quarter, column: i32, row: i32) -> Option<Day> {
+    let offset = column * 7 + row - weekday(q.first_day());
+    let day = q.first_day() + Days::new(u64::try_from(offset).ok()?);
+    ((0..7).contains(&row) && day <= q.last_day()).then_some(day)
+}
+
+/// Draws the squares: 11 units per square including its gap, 14 columns by 7 rows.
+/// One picture costs far less memory than 90 elements per quarter.
+pub fn paint(q: Quarter, cells: &[Cell], marked: &[(Day, [u8; 3])], scale: f32) -> Image {
+    let at = |v: f32| (v * scale).round() as u32;
+    let (width, height) = (at(154.0), at(77.0));
+    let mut picture = SharedPixelBuffer::<Rgba8Pixel>::new(width, height);
+    let pixels = picture.make_mut_slice();
+    pixels.fill(Rgba8Pixel::new(0, 0, 0, 0));
+    let mut fill = |x: u32, y: u32, w: u32, h: u32, [r, g, b]: [u8; 3]| {
+        for line in y..(y + h).min(height) {
+            let start = (line * width + x) as usize;
+            pixels[start..start + (w.min(width - x)) as usize].fill(Rgba8Pixel::new(r, g, b, 255));
+        }
+    };
+    const PAPER: [u8; 3] = [255, 255, 255];
+    let line = at(1.0).max(1);
+    for (i, cell) in cells.iter().enumerate() {
+        let (x, y) = (at((i / 7) as f32 * 11.0 + 1.0), at((i % 7) as f32 * 11.0 + 1.0));
+        let size = at(9.0);
+        let colour = match cell {
+            Cell::Blank => continue,
+            Cell::Future => {
+                fill(x, y, size, size, [0xcd, 0xd8, 0xd8]);
+                PAPER
+            }
+            Cell::Empty => [0xf3, 0xf6, 0xf6],
+            Cell::Band(0) => [0xdb, 0xe5, 0xe5],
+            Cell::Band(1) => [0xb3, 0xcf, 0xcf],
+            Cell::Band(2) => [0x5e, 0x9a, 0x9b],
+            Cell::Band(_) => [0x0e, 0x5a, 0x5e],
+        };
+        let edge = if *cell == Cell::Future { line } else { 0 };
+        fill(x + edge, y + edge, size - 2 * edge, size - 2 * edge, colour);
+        let day = day_at(q, (i / 7) as i32, (i % 7) as i32);
+        for (_, ring) in marked.iter().filter(|(d, _)| Some(*d) == day) {
+            let (left, top, outer) = (x - line, y - line, size + 2 * line);
+            fill(left, top, outer, line * 2, *ring);
+            fill(left, top + outer - line * 2, outer, line * 2, *ring);
+            fill(left, top, line * 2, outer, *ring);
+            fill(left + outer - line * 2, top, line * 2, outer, *ring);
+        }
+    }
+    Image::from_rgba8(picture)
+}
+
+/// What happened on one day: the result and the focus sessions, added up by name.
+pub fn day_line(db: &Db, day: Day) -> Result<String> {
+    let result = match score::days(db, day, day)?.first() {
+        Some(s) if s.planned > 0 => format!("{} of {} done", s.kept, s.planned),
+        _ => "nothing planned".into(),
+    };
+    let mut focused: Vec<(String, u32)> = Vec::new();
+    for s in focus::sessions_on(db, day)? {
+        match focused.iter_mut().find(|(title, _)| *title == s.target.title) {
+            Some((_, seconds)) => *seconds += s.seconds,
+            None => focused.push((s.target.title, s.seconds)),
+        }
+    }
+    let focused: Vec<String> = focused.iter().map(|(title, seconds)| format!("{title} {} min", seconds / 60)).collect();
+    let focused = if focused.is_empty() { String::new() } else { format!(" Focus: {}.", focused.join(", ")) };
+    Ok(format!("{}: {result}.{focused}", long_date(day)))
+}
+
+pub fn totals_line(db: &Db, year: i32) -> Result<String> {
+    let t = score::totals(db, year)?;
+    let count = |n: u32, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
+    Ok(format!("{} focused, {} read, {} finished", count(t.focus_hours, "hour"), count(t.pages, "page"), count(t.books, "book")))
+}
+
+// ---- Focus
+
+/// "40 min", "2 h" or "1 h 5 min".
+pub fn time_text(minutes: u32) -> String {
+    match (minutes / 60, minutes % 60) {
+        (0, m) => format!("{m} min"),
+        (h, 0) => format!("{h} h"),
+        (h, m) => format!("{h} h {m} min"),
+    }
+}
+
+pub fn task_target(t: &Task) -> Target {
+    Target { source: Source::Task(t.id), list_id: t.list_id, title: t.title.clone() }
+}
+
+/// The time also counts for the list the routine is linked to.
+pub fn routine_target(r: &Routine) -> Target {
+    let list_id = if let Kind::Minutes { list_id, .. } = r.kind { list_id } else { None };
+    Target { source: Source::Routine(r.id), list_id, title: r.title.clone() }
+}
+
+fn choice_text(t: &Target) -> String {
+    match t.source {
+        Source::Free if t.list_id.is_none() => "Nothing in particular".into(),
+        Source::Free => t.title.clone(),
+        Source::Routine(_) => format!("Routine: {}", t.title),
+        Source::Task(_) => format!("Task: {}", t.title),
+    }
+}
+
+/// What a session can be for: nothing, a subject, a routine measured in minutes, or an open task.
+/// `used` are targets that must be there as well, for example a task that is finished by now.
+pub fn focus_choices(db: &Db, today: Day, used: &[Target]) -> Result<(Vec<SharedString>, Vec<Target>)> {
+    let mut all = vec![Target::plain()];
+    all.extend(tasks::lists(db)?.into_iter().map(|(id, title)| Target { source: Source::Free, list_id: Some(id), title }));
+    let due = routines::due_on(db, today)?;
+    all.extend(due.iter().filter(|r| matches!(r.routine.kind, Kind::Minutes { .. })).map(|r| routine_target(&r.routine)));
+    all.extend(tasks::to_focus(db)?.iter().map(task_target));
+    for t in used {
+        if place_of(&all, t).is_none() {
+            all.push(t.clone());
+        }
+    }
+    Ok((all.iter().map(|t| choice_text(t).into()).collect(), all))
+}
+
+pub fn place_of(choices: &[Target], t: &Target) -> Option<usize> {
+    choices.iter().position(|c| c.same_as(t))
+}
+
+/// Newest first.
+pub fn session_rows(sessions: &[focus::Session], choices: &[Target], local: impl Fn(i64) -> NaiveDateTime) -> Vec<SessionRow> {
+    let row = |s: &focus::Session| SessionRow {
+        id: s.row.unwrap_or_default() as i32,
+        at: local(s.started).format("%H:%M").to_string().into(),
+        minutes: time_text(s.seconds / 60).into(),
+        pick: place_of(choices, &s.target).unwrap_or(0) as i32,
+    };
+    sessions.iter().rev().map(row).collect()
+}
+
+/// All focus time first, then every subject.
+pub fn subject_rows(db: &Db, today: Day) -> Result<Vec<SubjectRow>> {
+    let row = |key: i64, title: &str, time: subjects::Time| SubjectRow {
+        key: key as i32,
+        title: title.into(),
+        today: time_text(time.today).into(),
+        total: time_text(time.total).into(),
+    };
+    let mut rows = vec![row(0, "All focus", subjects::time(db, None, today)?)];
+    rows.extend(subjects::subjects(db, today)?.iter().map(|s| row(s.id, &s.name, s.time)));
+    Ok(rows)
+}
+
+/// One bar per day. An hour is the lowest that a full bar stands for.
+pub fn bars(minutes: [u32; 7], monday: Day, today: Day) -> Vec<Bar> {
+    let most = minutes.into_iter().max().unwrap_or(0).max(60) as f32;
+    let bar = |(i, minutes): (usize, u32)| {
+        let day = monday + Days::new(i as u64);
+        Bar { label: day.format("%a").to_string().into(), minutes: minutes as i32, part: minutes as f32 / most, now: day == today }
+    };
+    minutes.into_iter().enumerate().map(bar).collect()
+}
+
+/// The filled part of the ring, as an arc in a box of 200 by 200 that starts at the top.
+pub fn ring(part: f32) -> String {
+    if part <= 0.0 {
+        return String::new();
+    }
+    // A whole circle would begin where it ends, and nothing would be drawn.
+    let angle = part.min(0.9999) * std::f32::consts::TAU;
+    let (x, y) = (100.0 + 95.0 * angle.sin(), 100.0 - 95.0 * angle.cos());
+    format!("M100 5 A95 95 0 {} 1 {x:.2} {y:.2}", (part > 0.5) as u8)
+}
+
+// ---- Home
+
+/// The line that shows how steady the user is. The drawings use a box of 1000 by 1000.
+#[derive(Default)]
+pub struct Steady {
+    pub points: Vec<DayPoint>,
+    pub line: String,
+    pub area: String,
+    /// From the last finished day to today, which is not over yet.
+    pub last: String,
+    pub axis: Vec<AxisMark>,
+    pub slots: i32,
+}
+
+/// `days` reach back a week before `from`, for the average. `slots` days are drawn, and those after `today` stay empty.
+/// With `smooth` the line is the average of 7 days, because single days jump too much.
+pub fn steady(days: &[DayScore], from: Day, slots: u32, today: Day, smooth: bool) -> Steady {
+    let across = |day: Day| (day - from).num_days() as f32 / (slots - 1) as f32;
+    let place = |at: f32, value: f32| format!("{:.1} {:.1}", at * 1000.0, (1.0 - value) * 1000.0);
+    let mut points = Vec::new();
+    let mut line: Vec<(f32, f32)> = Vec::new();
+    for day in from.iter_days().take(slots as usize).take_while(|d| *d <= today) {
+        let share = days.iter().find(|d| d.day == day).and_then(score::share);
+        let week: Vec<DayScore> = days.iter().filter(|d| d.day <= day && d.day > day - Days::new(7)).copied().collect();
+        let dot = share.unwrap_or(0) as f32 / 100.0;
+        let average = score::mean(&week);
+        let value = if smooth && day != today { average.unwrap_or(0) as f32 / 100.0 } else { dot };
+        if share.is_some() && day != today {
+            line.push((across(day), value));
+        }
+        let more = average.filter(|_| smooth && day != today).map(|a| format!(", 7 days {a}%")).unwrap_or_default();
+        points.push(DayPoint {
+            shown: share.is_some(),
+            at: across(day),
+            value,
+            dot,
+            words: format!("{}% done{more}", share.unwrap_or(0)).into(),
+            day: day.format("%a, %-d %B").to_string().into(),
+        });
+    }
+    let joined = |all: &[(f32, f32)]| all.iter().map(|(at, value)| place(*at, *value)).collect::<Vec<_>>().join(" L");
+    let mut result = Steady { axis: axis(from, slots, today), slots: slots as i32, ..Default::default() };
+    if let (Some(first), Some(end)) = (line.first(), line.last()) {
+        if line.len() > 1 {
+            result.line = format!("M{}", joined(&line));
+            result.area = format!("M{} L{} L{} Z", place(first.0, 0.0), joined(&line), place(end.0, 0.0));
+        }
+        if let Some(now) = points.last().filter(|p| !smooth && p.shown && across(today) == p.at) {
+            result.last = format!("M{} L{}", place(end.0, end.1), place(now.at, now.dot));
+        }
+    }
+    result.points = points;
+    result
+}
+
+/// Every day of a week, or the first day and the Mondays of a month.
+fn axis(from: Day, slots: u32, today: Day) -> Vec<AxisMark> {
+    let short = slots == 7;
+    let text = |day: Day| match day.weekday() {
+        _ if short => day.format("%a").to_string(),
+        _ if day == from => day.format("%-d %b").to_string(),
+        // Too close to the first one.
+        chrono::Weekday::Mon if day - from > TimeDelta::days(3) => day.format("Mon %-d").to_string(),
+        _ => String::new(),
+    };
+    let mark = |(i, day): (usize, Day)| AxisMark { at: i as f32 / (slots - 1) as f32, text: text(day).into(), now: day == today };
+    from.iter_days().take(slots as usize).enumerate().map(mark).filter(|m| !m.text.is_empty()).collect()
+}
+
+/// The big number above the line and the words behind it. Only finished days count.
+pub fn steady_text(now: Option<u32>, before: Option<u32>, month: Option<(&str, &str)>) -> (String, String) {
+    let last = month.map_or("Last week".to_string(), |(_, last)| last.into());
+    let before = before.map(|b| format!(" {last}: {b}%")).unwrap_or_default();
+    match (now, month) {
+        (Some(now), None) => (format!("{now}%"), format!("of your plan done this week.{before}")),
+        (Some(now), Some((name, _))) => (format!("{now}%"), format!("of your plan done in {name}.{before}")),
+        (None, _) if before.is_empty() => (String::new(), "Your line starts when your first day is over.".into()),
+        (None, None) => (String::new(), format!("A new week starts.{before}")),
+        (None, Some(_)) => (String::new(), format!("A new month starts.{before}")),
+    }
+}
+
+/// The bold words and the rest of the line above the list of today.
+pub fn plan_text(d: &DayScore) -> (String, String) {
+    match score::to_good(d) {
+        _ if d.planned == 0 => (String::new(), "Nothing is planned yet.".into()),
+        0 => ("Today is a good day.".into(), "Well done.".into()),
+        more => (format!("{more} more"), "and today is a good day.".into()),
+    }
+}
+
+/// What the day's count is made of: the routines and the starred tasks. Open ones come first.
+pub fn plan_rows(db: &Db, today: Day) -> Result<Vec<PinRow>> {
+    let mut rows: Vec<PinRow> = Vec::new();
+    for t in tasks::starred(db, today)? {
+        rows.push(PinRow { is_task: true, task: task_row(&t, today), routine: RoutineRow::default() });
+    }
+    for r in routines::due_on(db, today)? {
+        rows.push(PinRow { is_task: false, task: TaskRow::default(), routine: routine_row(&r, "".into()) });
+    }
+    rows.sort_by_key(|r| if r.is_task { r.task.done } else { r.routine.done });
+    Ok(rows)
+}
+
+/// `all` are the results of every day until `today`.
+pub fn figures(db: &Db, all: &[DayScore], today: Day) -> Result<Vec<Figure>> {
+    let figure = |value: String, unit: &str, words: String| Figure { value: value.into(), unit: unit.into(), words: words.into() };
+    let month = today.format("%B").to_string();
+    let first = today.with_day(1).expect("every month has a first day");
+    let (run, best) = score::runs(all, today);
+    let over: Vec<u32> = all.iter().filter(|d| d.day >= first && d.day < today).filter_map(score::share).collect();
+    let good = over.iter().filter(|s| **s >= score::GOOD).count();
+    let focused = subjects::minutes_between(db, first, today)?;
+    let (focused, unit) = if focused < 60 { (focused, "min") } else { (focused / 60, "h") };
+    let goals = goals::week_goals(db, today)?;
+    let reached = goals.iter().filter(|g| g.done_day.is_some()).count();
+    Ok(vec![
+        figure(run.to_string(), if run == 1 { "day" } else { "days" }, format!("in a row with at least half the plan. Best: {best}")),
+        figure(good.to_string(), &format!("of {}", over.len()), format!("good days in {month}, with 80% or more done")),
+        figure(focused.to_string(), unit, format!("focused in {month}")),
+        if goals.is_empty() {
+            figure("0".into(), "", "No goals for this week yet".into())
+        } else {
+            figure(reached.to_string(), &format!("of {}", goals.len()), "goals for this week reached".into())
+        },
+    ])
+}
+
+// ---- Notes
+
+pub fn note_rows(all: &[notes::Note], today: Day, local: impl Fn(i64) -> NaiveDateTime) -> Vec<NoteRow> {
+    let row = |n: &notes::Note| {
+        let (title, text) = notes::cut(&n.text);
+        let at = local(n.changed);
+        let at = match (today - logical_day(at)).num_days() {
+            0 => at.format("Today, %H:%M").to_string(),
+            1 => "Yesterday".into(),
+            _ => day_text(logical_day(at), today),
+        };
+        NoteRow { id: n.id as i32, title: title.into(), text: text.into(), at: at.into() }
+    };
+    all.iter().map(row).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tasksteady::db::open_memory;
+    use tasksteady::reading::NewBook;
+    use tasksteady::routines::EVERY_DAY;
+    use tasksteady::tasks::TaskInput;
+    use slint::Model;
+
+    /// 11 February 2027 is a Thursday.
+    fn feb(d: u32) -> Day {
+        Day::from_ymd_opt(2027, 2, d).unwrap()
+    }
+
+    #[test]
+    fn due_text() {
+        let text = |d| day_text(d, feb(11));
+        assert_eq!(text(feb(11)), "Today");
+        assert_eq!(text(feb(12)), "Tomorrow");
+        assert_eq!(text(feb(14)), "Sun");
+        assert_eq!(text(feb(17)), "Wed");
+        assert_eq!(text(feb(18)), "18 Feb");
+        assert_eq!(text(Day::from_ymd_opt(2027, 3, 3).unwrap()), "3 Mar");
+        assert_eq!(text(Day::from_ymd_opt(2028, 3, 3).unwrap()), "3 Mar 2028");
+        assert_eq!(text(feb(9)), "9 Feb");
+    }
+
+    /// A small day: every kind of routine, and a task in each box.
+    fn sample() -> Db {
+        let db = open_memory();
+        let day = feb(11);
+        let walden = NewBook { title: "Walden".into(), total: 604, page: 210, per_day: None };
+        let walden = reading::add_book(&db, &walden, day).unwrap();
+        let meditations = NewBook { title: "Meditations".into(), total: 296, page: 118, per_day: None };
+        reading::add_book(&db, &meditations, day).unwrap();
+        for (title, part, kind, weekdays) in [
+            ("Read Walden", Part::Evening, Kind::Pages { target: 5, book_id: Some(walden) }, EVERY_DAY),
+            ("Study", Part::Day, Kind::Minutes { target: 120, list_id: None }, 0b0011111),
+            ("Plan the day", Part::Morning, Kind::Tick, EVERY_DAY),
+            ("Exercise", Part::Morning, Kind::Tick, 0b0101011),
+        ] {
+            routines::add(&db, &Routine { id: 0, title: title.into(), part, kind, weekdays, stopped: false }, day).unwrap();
+        }
+        reading::log_pages(&db, walden, 2, day).unwrap();
+        routines::set_tick(&db, 3, day, true).unwrap();
+        let study = tasks::add_list(&db, "Study").unwrap();
+        for (title, quadrant, list_id, due) in [
+            ("Plan the training weeks", 2, None, Some(feb(11))),
+            ("Write the project page", 2, None, None),
+            ("Hand in the lab report", 1, None, Some(feb(11))),
+            ("Buy running shoes", 2, None, Some(feb(12))),
+            ("Return the library books", 3, None, Some(feb(9))),
+            ("Summarise chapter 3", 1, Some(study), Some(feb(13))),
+            ("Sort old photos", 4, None, None),
+        ] {
+            tasks::add(&db, &TaskInput { title: title.into(), quadrant, list_id, due, goal_id: None }).unwrap();
+        }
+        for id in [1, 3] {
+            tasks::set_star(&db, id, true, day).unwrap();
+        }
+        db
+    }
+
+    #[test]
+    fn today_shows_routines_and_boxes() {
+        let db = sample();
+        let s = score::refresh_today(&db, feb(11)).unwrap();
+        assert_eq!((s.kept, s.planned), (1, 6));
+        assert_eq!(long_date(feb(11)), "Thursday, 11 February");
+        let rows = routine_rows(&db, feb(11)).unwrap();
+        let shown: Vec<_> = rows.iter().map(|r| (r.heading.as_str(), r.title.as_str(), r.amount, r.target)).collect();
+        assert_eq!(
+            shown,
+            [("Morning", "Plan the day", 1, 1), ("", "Exercise", 0, 1), ("Day", "Study", 0, 120), ("Evening", "Read Walden", 2, 5)]
+        );
+        let boxes = boxes(&db, feb(11)).unwrap();
+        assert_eq!(boxes.each_ref().map(Vec::len), [2, 3, 1, 1]);
+        assert_eq!(boxes[1][0].title, "Plan the training weeks");
+        assert!(boxes[2][0].late && !boxes[1][0].late);
+    }
+
+    #[test]
+    fn pinned_rows() {
+        let db = sample();
+        let titles = |list| -> Vec<String> {
+            let name = |r: &PinRow| if r.is_task { &r.task.title } else { &r.routine.title }.to_string();
+            pin_rows(&db, list, feb(11)).unwrap().iter().map(name).collect()
+        };
+        let today = [
+            "Hand in the lab report",
+            "Plan the training weeks",
+            "Return the library books",
+            "Exercise",
+            "Study",
+            "Read Walden",
+        ];
+        assert_eq!(titles(PinnedList::Today), today, "starred or due by priority, then open routines");
+        assert_eq!(titles(PinnedList::Own(1)), ["Summarise chapter 3"]);
+        assert_eq!(titles(PinnedList::Inbox).len(), 6);
+        let (names, lists) = pin_choices(&db).unwrap();
+        assert_eq!(names, ["Today", "Inbox", "Next 7 days", "Study"]);
+        assert_eq!(lists[3], PinnedList::Own(1));
+    }
+
+    #[test]
+    fn lists_with_counts() {
+        let db = sample();
+        let rows = list_rows(&db, feb(11)).unwrap();
+        let shown: Vec<_> = rows.iter().map(|r| (r.key, r.title.as_str(), r.heading.as_str(), r.count)).collect();
+        let expected = [
+            (INBOX, "Inbox", "", 6),
+            (NEXT7, "Next 7 days", "", 5),
+            (1, "Study", "My lists", 1),
+            (DONE, "Done", "Finished", 0),
+            (TRASH, "Trash", "", 0),
+        ];
+        assert_eq!(shown, expected);
+        tasks::delete_list(&db, 1).unwrap();
+        let rows = list_rows(&db, feb(11)).unwrap();
+        assert_eq!((rows[2].title.as_str(), rows[2].heading.as_str()), ("", "My lists"), "Add list stays reachable");
+    }
+
+    #[test]
+    fn week_lines_show_today_amounts() {
+        let db = sample();
+        let lines = week_lines(&db, feb(11)).unwrap();
+        let study = lines.iter().find(|l| l.title == "Study").unwrap();
+        assert_eq!((study.heading.as_str(), study.note.as_str(), study.amount.as_str()), ("Day", "120 min", "0/120"));
+        assert_eq!(study.marks.iter().nth(3), Some(Mark::Open));
+        assert_eq!(study.marks.iter().nth(5), Some(Mark::Off));
+    }
+
+    #[test]
+    fn calendar_moves() {
+        let day = |y, m, d| Day::from_ymd_opt(y, m, d).unwrap();
+        assert_eq!(moved(day(2027, 1, 31), 1, 0), day(2027, 2, 28));
+        assert_eq!(moved(day(2027, 1, 1), -1, 0), day(2026, 12, 1));
+        assert_eq!(moved(day(2027, 12, 31), 0, 1), day(2028, 1, 1));
+        assert_eq!(moved(Day::MAX, 1, 1), Day::MAX, "stays where it is at the end of time");
+        assert_eq!(from_date(to_date(day(2028, 2, 29))), day(2028, 2, 29));
+    }
+
+    #[test]
+    fn year_squares() {
+        let q1 = Quarter { year: 2027, q: 1 };
+        let days = [
+            DayScore { day: feb(9), kept: 0, planned: 0 },
+            DayScore { day: feb(10), kept: 4, planned: 5 },
+            DayScore { day: feb(11), kept: 1, planned: 6 },
+        ];
+        let cells = quarter_cells(q1, &days, feb(11));
+        assert_eq!(cells.iter().take_while(|c| **c == Cell::Blank).count(), 4, "1 January 2027 is a Friday");
+        assert_eq!(cells.len(), 4 + 90);
+        let at = |d: Day| cells[4 + (d - q1.first_day()).num_days() as usize];
+        assert_eq!(at(feb(12)), Cell::Future);
+        assert_eq!(at(feb(9)), Cell::Empty);
+        assert_eq!(at(feb(8)), Cell::Empty, "a day without a stored result");
+        assert_eq!((at(feb(10)), at(feb(11))), (Cell::Band(3), Cell::Band(0)));
+        let leap = Quarter { year: 2028, q: 1 };
+        assert_eq!(quarter_cells(leap, &[], feb(11)).iter().filter(|c| **c != Cell::Blank).count(), 91);
+        assert_eq!(day_at(q1, 0, 4), Some(q1.first_day()));
+        assert_eq!(day_at(q1, 0, 3), None);
+        assert_eq!(day_at(q1, 13, 6), None);
+    }
+
+    #[test]
+    fn goal_rows_show_progress_and_the_next_quarter() {
+        let db = sample();
+        let year = Quarter { year: 2027, q: 0 };
+        goals::add(&db, "Learn to play the piano", year, None).unwrap();
+        assert_eq!(goal_rows(&db, year, feb(11)).unwrap()[0].r#move, "");
+        assert_eq!(goal_rows(&db, year, Day::from_ymd_opt(2028, 1, 1).unwrap()).unwrap()[0].r#move, "Move to 2028");
+        let q1 = Quarter { year: 2027, q: 1 };
+        goals::add(&db, "Finish the Walden once", q1, Some(1)).unwrap();
+        goals::add(&db, "Run a half marathon", q1, None).unwrap();
+        let rows = goal_rows(&db, q1, feb(11)).unwrap();
+        assert_eq!((rows[0].note.as_str(), rows[0].bar, rows[0].r#move.as_str()), ("212 of 604 pages", true, ""));
+        assert_eq!((rows[1].note.as_str(), rows[1].bar), ("No tasks linked yet", false));
+        let rows = goal_rows(&db, q1, Day::from_ymd_opt(2027, 4, 1).unwrap()).unwrap();
+        assert_eq!(rows[0].r#move, "Move to April to June");
+    }
+
+    #[test]
+    fn a_closed_group_is_one_row_with_its_count() {
+        let row = |title: &str, heading: &str| ListRow { title: title.into(), heading: heading.into(), ..Default::default() };
+        let rows = || vec![row("Inbox", ""), row("Study", "My lists"), row("Home", ""), row("Done", "Finished"), row("Trash", "")];
+        let open = fold(rows(), |_| false);
+        assert_eq!(open.len(), 5);
+        assert_eq!((open[1].inside, open[1].folded, open[3].inside), (2, false, 2));
+        let closed = fold(rows(), |heading| heading == "My lists");
+        let titles: Vec<&str> = closed.iter().map(|r| r.title.as_str()).collect();
+        assert_eq!(titles, ["Inbox", "", "Done", "Trash"]);
+        assert_eq!((closed[1].heading.as_str(), closed[1].inside, closed[1].folded), ("My lists", 2, true));
+        let none = fold(vec![row("", "My lists")], |_| false);
+        assert_eq!(none[0].inside, 0, "a heading without rows");
+    }
+
+    #[test]
+    fn day_line_adds_up_sessions() {
+        let db = sample();
+        score::refresh_today(&db, feb(11)).unwrap();
+        for minutes in [25, 30] {
+            let target = focus::Target { source: focus::Source::Free, list_id: None, title: "Study".into() };
+            let s = focus::Session { row: None, target, started: 0, ended: 0, seconds: minutes * 60 };
+            focus::save(&db, &s, feb(11)).unwrap();
+        }
+        assert_eq!(day_line(&db, feb(11)).unwrap(), "Thursday, 11 February: 1 of 6 done. Focus: Study 55 min.");
+        assert_eq!(day_line(&db, feb(3)).unwrap(), "Wednesday, 3 February: nothing planned.");
+        assert_eq!(totals_line(&db, 2027).unwrap(), "0 hours focused, 2 pages read, 0 books finished");
+    }
+
+    #[test]
+    fn choices_start_with_nothing_in_particular() {
+        let db = sample();
+        routines::ensure_day(&db, feb(11)).unwrap();
+        let (names, targets) = focus_choices(&db, feb(11), &[]).unwrap();
+        assert_eq!(names[..3], ["Nothing in particular", "Study", "Routine: Study"]);
+        assert!(names.len() > 3 && names[3..].iter().all(|n| n.starts_with("Task: ")));
+        assert!(!names.iter().any(|n| n.contains("Exercise")), "only a routine in minutes can take the time");
+        assert_eq!(targets.len(), names.len());
+        let sheet = targets.iter().find(|t| t.title == "Summarise chapter 3").unwrap();
+        assert_eq!(sheet.list_id, Some(1), "a task takes its subject along");
+    }
+
+    #[test]
+    fn a_finished_task_stays_a_choice_of_its_session() {
+        let db = sample();
+        let done = task_target(&tasks::get(&db, 1).unwrap().unwrap());
+        tasks::set_done(&db, 1, Some(feb(11))).unwrap();
+        let (_, targets) = focus_choices(&db, feb(11), &[done.clone(), done.clone(), Target::plain()]).unwrap();
+        assert_eq!(targets.iter().filter(|t| t.same_as(&done)).count(), 1);
+        let s = |target| focus::Session { row: Some(7), target, started: 33_000, ended: 0, seconds: 1500 };
+        let local = |at| chrono::DateTime::from_timestamp(at, 0).unwrap().naive_utc();
+        let rows = session_rows(&[s(Target::plain()), s(done)], &targets, local);
+        assert_eq!((rows[0].pick as usize, rows[1].pick), (targets.len() - 1, 0), "the newest is on top");
+        assert_eq!((rows[0].at.as_str(), rows[0].minutes.as_str()), ("09:10", "25 min"));
+    }
+
+    #[test]
+    fn a_routine_takes_its_subject_along() {
+        let kind = Kind::Minutes { target: 60, list_id: Some(4) };
+        let r = Routine { id: 9, title: "Study".into(), part: Part::Day, kind, weekdays: EVERY_DAY, stopped: false };
+        assert_eq!(routine_target(&r), Target { source: Source::Routine(9), list_id: Some(4), title: "Study".into() });
+    }
+
+    #[test]
+    fn times_and_bars() {
+        assert_eq!([0, 59, 60, 125].map(time_text), ["0 min", "59 min", "1 h", "2 h 5 min"]);
+        let all = bars([30, 0, 120, 0, 0, 0, 0], feb(8), feb(10));
+        assert_eq!((all[0].part, all[2].part, all[2].now, all[0].label.as_str()), (0.25, 1.0, true, "Mon"));
+        assert_eq!(bars([30, 0, 0, 0, 0, 0, 0], feb(8), feb(20))[0].part, 0.5, "half an hour is not a full bar");
+        assert_eq!(ring(0.0), "");
+        assert_eq!(ring(0.25), "M100 5 A95 95 0 0 1 195.00 100.00");
+        assert!(ring(1.0).contains(" 1 1 99.9"));
+    }
+
+    fn day_scores(first: Day, all: &[(u32, u32)]) -> Vec<DayScore> {
+        all.iter().enumerate().map(|(i, s)| DayScore { day: first + Days::new(i as u64), kept: s.0, planned: s.1 }).collect()
+    }
+
+    #[test]
+    fn week_line_joins_the_days() {
+        // Tuesday had no plan, so the line goes straight on to Wednesday.
+        let days = day_scores(feb(8), &[(2, 4), (0, 0), (4, 4), (1, 4)]);
+        let s = steady(&days, feb(8), 7, feb(11), false);
+        assert_eq!(s.line, "M0.0 500.0 L333.3 0.0");
+        assert_eq!(s.area, "M0.0 1000.0 L0.0 500.0 L333.3 0.0 L333.3 1000.0 Z");
+        assert_eq!(s.last, "M333.3 0.0 L500.0 750.0");
+        assert_eq!(s.points.iter().map(|p| p.shown).collect::<Vec<_>>(), [true, false, true, true]);
+        assert_eq!((s.points[2].words.as_str(), s.points[2].day.as_str()), ("100% done", "Wed, 10 February"));
+        assert_eq!((s.axis.len(), s.axis[3].text.as_str(), s.axis[3].now), (7, "Thu", true));
+    }
+
+    #[test]
+    fn month_line_is_the_average_of_seven_days() {
+        let days = day_scores(feb(1) - Days::new(6), &[(1, 1), (1, 1), (1, 1), (1, 1), (1, 1), (1, 1), (0, 1), (0, 1), (1, 1)]);
+        let s = steady(&days, feb(1), 28, feb(3), true);
+        assert_eq!((s.points[0].dot, s.points[0].value), (0.0, 0.86));
+        assert_eq!(s.points[1].words, "0% done, 7 days 71%");
+        assert_eq!((s.points[2].value, s.points[2].words.as_str()), (1.0, "100% done"), "today stands alone");
+        assert_eq!((s.points.len(), s.last.as_str()), (3, ""));
+        assert_eq!(s.axis.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["1 Feb", "Mon 8", "Mon 15", "Mon 22"]);
+    }
+
+    #[test]
+    fn no_days_no_line() {
+        let s = steady(&[], feb(8), 7, feb(8), false);
+        assert_eq!((s.line.as_str(), s.area.as_str(), s.last.as_str(), s.points.len()), ("", "", "", 1));
+        assert!(!s.points[0].shown);
+        assert_eq!(steady_text(None, None, None).1, "Your line starts when your first day is over.");
+        assert_eq!(steady_text(None, Some(76), None), ("".into(), "A new week starts. Last week: 76%".into()));
+        assert_eq!(steady_text(Some(85), Some(76), None), ("85%".into(), "of your plan done this week. Last week: 76%".into()));
+        assert_eq!(steady_text(Some(75), None, Some(("May", "April"))), ("75%".into(), "of your plan done in May.".into()));
+        let db = open_memory();
+        let f = figures(&db, &[], feb(8)).unwrap();
+        assert_eq!((f[0].value.as_str(), f[1].unit.as_str(), f[2].unit.as_str()), ("0", "of 0", "min"));
+    }
+
+    #[test]
+    fn plan_of_the_day() {
+        let day = |kept, planned| plan_text(&DayScore { day: feb(1), kept, planned }).0;
+        assert_eq!((day(2, 5), day(4, 5), day(0, 0)), ("2 more".into(), "Today is a good day.".into(), String::new()));
+        let db = sample();
+        let score = score::refresh_today(&db, feb(11)).unwrap();
+        let rows = plan_rows(&db, feb(11)).unwrap();
+        assert_eq!(rows.len() as u32, score.planned, "the list and the count agree");
+        assert!(rows.last().unwrap().routine.done, "what is done comes last");
+    }
+
+    #[test]
+    fn note_dates() {
+        let local = |at| chrono::DateTime::from_timestamp(at, 0).unwrap().naive_utc();
+        let at = |d: u32, h| feb(d).and_hms_opt(h, 5, 0).unwrap().and_utc().timestamp();
+        let all = [(3, 11, 9), (2, 10, 23), (1, 2, 12)].map(|(id, d, h)| notes::Note { id, text: "Milk\n2 l".into(), changed: at(d, h) });
+        let rows = note_rows(&all, feb(11), local);
+        assert_eq!(rows.iter().map(|r| r.at.as_str()).collect::<Vec<_>>(), ["Today, 09:05", "Yesterday", "2 Feb"]);
+        assert_eq!((rows[0].title.as_str(), rows[0].text.as_str()), ("Milk", "2 l"));
+    }
+}

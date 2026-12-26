@@ -1,0 +1,90 @@
+import { Palette } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import { Data, Act, Form } from "data.slint";
+import { Press, Label, LinkButton } from "parts.slint";
+import { FormDialog } from "form.slint";
+import { Today } from "today.slint";
+import { Tasks } from "tasks.slint";
+import { Routines } from "routines.slint";
+import { Goals } from "goals.slint";
+import { Home } from "home.slint";
+import { Focus } from "focus.slint";
+import { Notes } from "notes.slint";
+
+export component MainWindow inherits Window {
+    in property <image> picture;
+    title: "Tasksteady";
+    icon: root.picture;
+    background: Theme.ground;
+    default-font-family: Theme.text-font;
+    default-font-size: 14.5px;
+    preferred-width: 1000px;
+    preferred-height: 700px;
+    min-width: 900px;
+    min-height: 600px;
+
+    public function open-form() { form.show(); }
+    public function close-form() { form.close(); }
+
+    // The app has a light look only, also when Windows is dark.
+    init => { Palette.color-scheme = ColorScheme.light; }
+
+    VerticalLayout {
+        Rectangle {
+            height: 44px;
+            background: Theme.paper;
+            HorizontalLayout {
+                padding-left: 14px;
+                spacing: 8px;
+                alignment: start;
+                for page in [{ name: "Home", key: 4 }, { name: "Today", key: 0 }, { name: "Tasks", key: 1 }, { name: "Focus", key: 5 }, { name: "Routines", key: 2 }, { name: "Goals", key: 3 }, { name: "Notes", key: 6 }]: Press {
+                    property <bool> current: Data.tab == page.key;
+                    label: page.name;
+                    accessible-role: tab;
+                    accessible-item-selected: self.current;
+                    background: self.current ? #edf4f4 : self.hover ? Theme.ground : transparent;
+                    clicked => { Act.tab(page.key); }
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        Label { text: page.name; font-size: 16px; font-weight: current ? 700 : 500; color: current ? Theme.ink : Theme.soft; overflow: clip; }
+                    }
+                    if self.current: Rectangle { x: 0; y: parent.height - 3px; width: parent.width; height: 3px; background: Theme.kept; }
+                }
+            }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding: 20px;
+                padding-top: 16px;
+                if Data.tab == 0: Today { }
+                if Data.tab == 1: Tasks { }
+                if Data.tab == 2: Routines { }
+                if Data.tab == 3: Goals { }
+                if Data.tab == 4: Home { }
+                if Data.tab == 5: Focus { }
+                if Data.tab == 6: Notes { }
+            }
+            if Data.message != "": Rectangle {
+                y: parent.height - self.height - 24px;
+                width: min(words.preferred-width + 32px + (Data.undo ? 60px : 0px), parent.width - 40px);
+                height: 40px;
+                border-radius: 6px;
+                background: Theme.ink;
+                TouchArea { }
+                words := Label { x: 16px; width: parent.width - 32px - (Data.undo ? 60px : 0px); height: 100%; text: Data.message; color: white; accessible-role: text; accessible-label: self.text; }
+                if Data.undo: LinkButton { x: parent.width - self.width - 12px; width: self.preferred-width; y: 7px; text: "Undo"; tint: Theme.dark-bar; clicked => { Act.undo(); } }
+            }
+        }
+    }
+
+    form := PopupWindow {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        close-policy: no-auto-close;
+        FormDialog { }
+    }
+}

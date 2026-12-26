@@ -1,0 +1,177 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Data, Act, FormKind } from "data.slint";
+import { Keyboard, Label, Small, Panel, Nothing, HeadMark, Switch } from "parts.slint";
+import { Bars } from "bars.slint";
+import { RoutineLine } from "today.slint";
+import { PinnedTask } from "pinned.slint";
+
+component Curve inherits Path {
+    viewbox-width: 1000;
+    viewbox-height: 1000;
+    fit: fill;
+}
+
+// The share of the plan that was done, day by day, as one line.
+component Steady inherits Rectangle {
+    property <length> left: 40px;
+    property <length> across: self.width - 70px;
+    property <length> up: self.height - 38px;
+    property <length> top: 10px;
+    pure function level(value: float) -> length { root.top + root.up * (1 - value) }
+    property <int> at: touch.has-hover && Data.points.length > 0 ? clamp(round((touch.mouse-x - root.left) / root.across * (Data.slots - 1)), 0, Data.points.length - 1) : -1;
+    accessible-role: image;
+    accessible-label: Data.steady-value + " " + Data.steady-words;
+    for mark in [0, 0.5, 1]: Rectangle { x: root.left - 8px; y: root.level(mark); width: root.across + 24px; height: 1px; background: Theme.line; }
+    for mark in [0, 50, 100]: Small { x: 0; y: root.level(mark / 100) - 9px; width: root.left - 12px; height: 18px; text: mark + "%"; horizontal-alignment: right; }
+    for mark in Data.axis: Small {
+        x: clamp(root.left + root.across * mark.at - 30px, 0px, root.width - 60px);
+        y: root.top + root.up + 8px;
+        width: 60px;
+        height: 18px;
+        text: mark.text;
+        horizontal-alignment: center;
+        color: mark.now ? Theme.ink : Theme.soft;
+        font-weight: mark.now ? 600 : 400;
+    }
+    Curve { x: root.left; y: root.top; width: root.across; height: root.up; commands: Data.steady-area; fill: Theme.kept.with-alpha(0.09); }
+    Path { x: root.left - 8px; y: root.level(0.8); width: root.across + 24px; height: 1px; viewbox-width: 100; viewbox-height: 1; fit: fill; commands: "M0 0 L100 0"; stroke: #7f9496; stroke-width: 1px; stroke-dash-array: [2px, 4px]; }
+    Small { x: root.left + root.across + 16px - self.width; y: root.level(0.8) - 20px; text: "Good day: 80%"; }
+    Curve { x: root.left; y: root.top; width: root.across; height: root.up; commands: Data.steady-line; stroke: Theme.kept; stroke-width: 2.5px; stroke-line-join: round; stroke-line-cap: round; }
+    Curve { x: root.left; y: root.top; width: root.across; height: root.up; commands: Data.steady-last; stroke: Theme.kept; stroke-width: 2px; stroke-dash-array: [4px, 5px]; }
+    for point[i] in Data.points: Rectangle {
+        property <bool> today: i == Data.points.length - 1;
+        property <length> size: self.today ? 13px : Data.month ? 7px : 10px;
+        visible: point.shown;
+        x: root.left + root.across * point.at - self.size / 2;
+        y: root.level(point.dot) - self.size / 2;
+        width: self.size;
+        height: self.size;
+        border-radius: self.size / 2;
+        border-width: self.today ? 3px : 0px;
+        border-color: Theme.kept;
+        background: self.today ? Theme.paper : Data.month ? Theme.kept-2.with-alpha(0.7) : Theme.kept;
+    }
+    touch := TouchArea { }
+    if root.at >= 0 && Data.points[root.at].shown: Rectangle {
+        property <length> middle: root.left + root.across * Data.points[root.at].at;
+        property <length> dot: root.level(Data.points[root.at].value);
+        Rectangle { x: parent.middle; y: root.top; width: 1px; height: root.up; background: #7f9496; }
+        Rectangle { x: parent.middle - 6px; y: parent.dot - 6px; width: 12px; height: 12px; border-radius: 6px; background: Theme.kept; border-width: 2px; border-color: Theme.paper; }
+        Rectangle {
+            x: clamp(parent.middle - self.width / 2, 0px, root.width - self.width);
+            y: parent.dot > 80px ? parent.dot - 60px : parent.dot + 16px;
+            width: max(words.preferred-width, day.preferred-width) + 20px;
+            height: 44px;
+            border-radius: 5px;
+            background: Theme.ink;
+            words := Label { x: 10px; y: 5px; height: 18px; text: Data.points[root.at].words; color: white; font-size: 13px; font-weight: 600; overflow: clip; }
+            day := Small { x: 10px; y: 22px; height: 18px; text: Data.points[root.at].day; color: #cfe3e3; }
+        }
+    }
+}
+
+export component Home inherits VerticalLayout {
+    spacing: 14px;
+    HorizontalLayout {
+        vertical-stretch: 1;
+        spacing: 14px;
+        Rectangle {
+            horizontal-stretch: 1;
+            background: Theme.paper;
+            border-radius: 8px;
+            VerticalLayout {
+                padding: 14px;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 6px;
+                HorizontalLayout {
+                    height: 32px;
+                    spacing: 10px;
+                    cross-axis-alignment: center;
+                    HeadMark { }
+                    Label { text: "How steady you are"; font-size: 17px; font-weight: 700; horizontal-stretch: 1; min-width: 40px; }
+                    Switch { width: 170px; options: ["Week", "Month"]; picked: Data.month ? 1 : 0; chosen(i) => { Act.show-month(i == 1); } }
+                }
+                HorizontalLayout {
+                    height: 32px;
+                    spacing: 7px;
+                    if Data.steady-value != "": Label { text: Data.steady-value; font-family: Theme.number-font; font-size: 26px; font-weight: 600; overflow: clip; }
+                    Label { text: Data.steady-words; horizontal-stretch: 1; min-width: 40px; }
+                }
+                Steady { vertical-stretch: 1; min-height: 120px; }
+                Small { text: Data.month ? "Line: average of the last 7 days. Dots: single days. The open one is today." : "One point per day. The open point is today."; }
+            }
+        }
+        VerticalLayout {
+            width: 372px;
+            spacing: 14px;
+            Panel {
+                heading: "Today";
+                add: "Open Today";
+                add-clicked => { Act.tab(0); }
+                vertical-stretch: 1;
+                HorizontalLayout {
+                    height: 40px;
+                    spacing: 6px;
+                    if Data.planned > 0: Label { text: Data.kept; font-family: Theme.number-font; font-size: 32px; font-weight: 600; overflow: clip; }
+                    if Data.planned > 0: Label { text: "of " + Data.planned; font-family: Theme.number-font; font-size: 18px; font-weight: 600; overflow: clip; }
+                    Rectangle { width: 6px; }
+                    if Data.plan-more != "": Label { text: Data.plan-more; font-weight: 700; overflow: clip; }
+                    Label { text: Data.plan-words; horizontal-stretch: 1; min-width: 40px; }
+                }
+                if Data.plan.length == 0: Nothing { text: "Star a task or add a routine, and it shows here."; vertical-stretch: 1; }
+                if Data.plan.length > 0: ListView {
+                    property <int> moves: Keyboard.moves;
+                    changed moves => { self.content-y = Keyboard.follow(self.absolute-position, self.width, self.height, self.content-y, self.content-height); }
+                    for entry in Data.plan: HorizontalLayout {
+                        padding-right: 8px;
+                        if entry.is-task: PinnedTask {
+                            task: entry.task;
+                            finish => { Act.finish-task(entry.task.id, !entry.task.done); }
+                            start => { Act.focus-task(entry.task.id); }
+                        }
+                        if !entry.is-task: RoutineLine {
+                            entry: entry.routine;
+                            editable: false;
+                            headings: false;
+                            tick(on) => { Act.tick-routine(entry.routine.id, on); }
+                            start => { Act.focus-routine(entry.routine.id); }
+                            log => { Act.add(FormKind.log-pages, entry.routine.book); }
+                        }
+                    }
+                }
+            }
+            Panel {
+                height: 164px;
+                heading: "Focus this week";
+                note: Data.week-focus;
+                Bars { bars: Data.week-bars; vertical-stretch: 1; }
+            }
+        }
+    }
+    HorizontalLayout {
+        height: 92px;
+        spacing: 14px;
+        for figure[i] in Data.figures: Rectangle {
+            horizontal-stretch: 1;
+            preferred-width: 100px;
+            background: i == 0 ? Theme.kept : Theme.paper;
+            border-radius: 8px;
+            VerticalLayout {
+                padding: 10px;
+                padding-left: 16px;
+                padding-right: 12px;
+                alignment: start;
+                HorizontalLayout {
+                    height: 36px;
+                    spacing: 6px;
+                    alignment: start;
+                    Label { text: figure.value; color: i == 0 ? white : Theme.ink; font-family: Theme.number-font; font-size: 32px; font-weight: 600; overflow: clip; }
+                    Label { text: figure.unit; color: i == 0 ? white : Theme.ink; font-family: Theme.number-font; font-size: 16px; font-weight: 600; overflow: clip; }
+                }
+                Text { text: figure.words; color: i == 0 ? #cfe3e3 : Theme.soft; font-size: 12.5px; wrap: word-wrap; }
+            }
+        }
+    }
+}

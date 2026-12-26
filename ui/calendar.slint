@@ -1,0 +1,63 @@
+import { Theme, Icons } from "theme.slint";
+import { Data, Form, Date } from "data.slint";
+import { Press, Label, Small, Button, IconButton } from "parts.slint";
+
+// One month, Monday first. Arrow keys move the day, Page Up and Page Down the month.
+export component Calendar inherits Rectangle {
+    in-out property <Date> date;
+    callback picked();
+    callback canceled();
+    property <int> before: Form.blanks-before(root.date);
+    function step(months: int, days: int) { root.date = Form.moved(root.date, months, days); }
+    width: 280px;
+    height: 306px;
+    background: Theme.paper;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: Theme.edge;
+    TouchArea { }
+    forward-focus: keys;
+    keys := FocusScope {
+        accessible-role: spinbox;
+        accessible-label: "Due date, arrow keys change the day";
+        accessible-value: Form.date-text(root.date);
+        key-pressed(event) => {
+            if (event.text == Key.LeftArrow) { root.step(0, -1); return accept; }
+            if (event.text == Key.RightArrow) { root.step(0, 1); return accept; }
+            if (event.text == Key.UpArrow) { root.step(0, -7); return accept; }
+            if (event.text == Key.DownArrow) { root.step(0, 7); return accept; }
+            if (event.text == Key.PageUp) { root.step(-1, 0); return accept; }
+            if (event.text == Key.PageDown) { root.step(1, 0); return accept; }
+            if (event.text == Key.Return || event.text == " ") { root.picked(); return accept; }
+            if (event.text == Key.Escape) { root.canceled(); return accept; }
+            reject
+        }
+        Label { x: 16px; y: 10px; height: 28px; text: Form.month-text(root.date); font-weight: 600; }
+        IconButton { x: 204px; y: 11px; label: "Previous month"; icon: Icons.back; clicked => { root.step(-1, 0); keys.focus(); } }
+        IconButton { x: 238px; y: 11px; label: "Next month"; icon: Icons.next; clicked => { root.step(1, 0); keys.focus(); } }
+        for name[i] in Data.days: Small {
+            x: 14px + i * 36px;
+            y: 44px;
+            width: 36px;
+            height: 24px;
+            text: name;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        for i in Form.days-in(root.date): Rectangle {
+            property <bool> current: root.date.day == i + 1;
+            x: 14px + mod(root.before + i, 7) * 36px + 2px;
+            y: 70px + floor((root.before + i) / 7) * 32px;
+            width: 32px;
+            height: 30px;
+            border-radius: 5px;
+            background: self.current ? Theme.kept : day.has-hover ? Theme.tint : transparent;
+            Label { width: 100%; height: 100%; text: i + 1; color: current ? white : Theme.ink; horizontal-alignment: center; overflow: clip; }
+            day := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.date = { year: root.date.year, month: root.date.month, day: i + 1 }; root.picked(); }
+            }
+        }
+        Small { x: 16px; y: 272px; height: 24px; text: "Click a day to choose it"; vertical-alignment: center; }
+    }
+}

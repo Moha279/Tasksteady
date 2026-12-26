@@ -1,0 +1,179 @@
+import { ListView } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import { Data, Act, FormKind, TaskRow, RoutineRow } from "data.slint";
+import { Keyboard, GroupHead, Label, Small, Panel, Nothing, Divider, IconButton, StarButton, CheckBox, NameButton, LinkButton, ProgressLine } from "parts.slint";
+
+// Shows whether a minutes or pages routine has reached its target. It ticks itself.
+export component AutoMark inherits Rectangle {
+    in property <bool> done;
+    width: 19px;
+    height: 19px;
+    border-radius: 5px;
+    border-width: root.done ? 0px : 2px;
+    border-color: Theme.kept-1;
+    background: root.done ? Theme.kept : transparent;
+    accessible-role: image;
+    accessible-label: root.done ? "Done" : "Not done yet. It ticks itself at the target.";
+    if root.done: Path { width: 12px; height: 12px; viewbox-width: 12; viewbox-height: 12; commands: "M2 6.2 5 9l5-6"; stroke: white; stroke-width: 2px; }
+}
+
+export component RoutineLine inherits VerticalLayout {
+    in property <RoutineRow> entry;
+    in property <bool> editable: true;
+    in property <bool> headings: true;
+    callback tick(on: bool);
+    callback start();
+    callback log();
+    callback edit();
+    if root.headings && root.entry.heading != "": VerticalLayout {
+        padding-top: 6px;
+        padding-bottom: 2px;
+        GroupHead { text: root.entry.heading; folded: root.entry.folded; inside: root.entry.inside; clicked => { Act.fold(root.entry.heading); } }
+    }
+    if !root.headings || root.entry.heading == "": Divider { }
+    if root.entry.title != "": HorizontalLayout {
+        height: 37px;
+        spacing: 7px;
+        cross-axis-alignment: center;
+        if root.entry.kind == 0: CheckBox { checked: root.entry.done; label: root.entry.title; clicked => { root.tick(!root.entry.done); } }
+        if root.entry.kind != 0: AutoMark { done: root.entry.done; }
+        if root.editable: NameButton { text: root.entry.title; done: root.entry.done; clicked => { root.edit(); } }
+        if !root.editable: Label { text: root.entry.title; horizontal-stretch: 1; min-width: 40px; }
+        if root.entry.kind != 0: Small {
+            text: root.entry.amount + " / " + root.entry.target + (root.entry.kind == 1 ? " min" : " pages");
+            font-family: Theme.number-font;
+        }
+        if root.entry.kind == 1: IconButton { icon: Icons.play; label: "Focus on " + root.entry.title; clicked => { root.start(); } }
+        if root.entry.kind == 2 && root.entry.book != 0: IconButton { icon: Icons.plus; label: "Log pages for " + root.entry.title; clicked => { root.log(); } }
+    }
+}
+
+component MatrixRow inherits VerticalLayout {
+    in property <TaskRow> task;
+    in property <bool> first;
+    if !root.first: Divider { }
+    DragArea {
+        data: Act.carry(root.task.id);
+        allow-move: true;
+        HorizontalLayout {
+            opacity: parent.dragging ? 0.4 : 1;
+            padding-top: 4px;
+            padding-bottom: 4px;
+            spacing: 5px;
+            cross-axis-alignment: center;
+            tick := CheckBox {
+                tint: Theme.quadrant[root.task.quadrant];
+                checked: root.task.done;
+                label: root.task.title;
+                clicked => { Act.finish-task(root.task.id, true); }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                name := NameButton { text: root.task.title; wraps: true; clicked => { Act.edit(FormKind.task, root.task.id); } }
+                if root.task.late || root.task.due == "Today": HorizontalLayout {
+                    padding-left: 3px;
+                    Small { text: root.task.due; color: root.task.late ? Theme.late : Theme.soft; }
+                }
+            }
+            play := IconButton {
+                icon: Icons.play;
+                label: "Focus on " + root.task.title;
+                // `over` lies behind the row, so the parts in front of it take the pointer.
+                opacity: root.task.star || self.has-keyboard || over.has-hover || self.hover || tick.hover || name.hover || star.hover ? 1 : 0;
+                clicked => { Act.focus-task(root.task.id); }
+            }
+            star := StarButton { on: root.task.star; label: "Do " + root.task.title + " today"; clicked => { Act.star(root.task.id, !root.task.star); } }
+        }
+        over := TouchArea { z: -1; }
+    }
+}
+
+component Quadrant inherits Rectangle {
+    in property <int> number;
+    in property <[TaskRow]> tasks;
+    background: drop.has-drag ? #eaf2f2 : Theme.paper;
+    border-radius: 8px;
+    clip: true;
+    accessible-role: groupbox;
+    accessible-label: Data.priorities[root.number - 1];
+    Rectangle { y: 0; height: 44px; background: Theme.quadrant[root.number].with-alpha(0.12); }
+    Rectangle { y: 0; height: 4px; background: Theme.quadrant[root.number]; }
+    drop := DropArea {
+        can-drop(event) => { return DragAction.move; }
+        dropped(event) => { Act.drop-task(event.data, root.number); return DragAction.move; }
+        VerticalLayout {
+            padding: 14px;
+            padding-left: 16px;
+            padding-right: 8px;
+            padding-bottom: 8px;
+            HorizontalLayout {
+                height: 28px;
+                padding-right: 8px;
+                cross-axis-alignment: center;
+                Label { text: Data.priorities[root.number - 1]; font-size: 15.5px; font-weight: 700; horizontal-stretch: 1; min-width: 40px; }
+                IconButton { icon: Icons.plus; label: "Add a task here"; background: self.hover ? Theme.tint-hover : Theme.tint; clicked => { Act.add(FormKind.task, root.number); } }
+            }
+            if root.tasks.length == 0: Nothing { text: "Nothing here."; }
+            if root.tasks.length > 0: ListView {
+                property <int> moves: Keyboard.moves;
+                changed moves => { self.content-y = Keyboard.follow(self.absolute-position, self.width, self.height, self.content-y, self.content-height); }
+                for task[i] in root.tasks: HorizontalLayout {
+                    padding-right: 8px;
+                    MatrixRow { task: task; first: i == 0; }
+                }
+            }
+        }
+    }
+}
+
+export component Today inherits VerticalLayout {
+    spacing: 14px;
+    HorizontalLayout {
+        height: 32px;
+        spacing: 14px;
+        cross-axis-alignment: center;
+        Label { text: Data.date; font-size: 22px; font-weight: 700; overflow: clip; }
+        LinkButton { text: Data.pinned == -9 ? "Unpin" : "Pin on screen"; clicked => { Act.pin(-9); } }
+        Rectangle { horizontal-stretch: 1; }
+        ProgressLine { width: 150px; height: 7px; background: #cbd8d8; value: Data.planned == 0 ? 0 : Data.kept / Data.planned; }
+        Label { text: Data.kept + " of " + Data.planned + " done"; overflow: clip; accessible-role: text; accessible-label: self.text; }
+    }
+    HorizontalLayout {
+        spacing: 14px;
+        vertical-stretch: 1;
+        Panel {
+            width: 296px;
+            heading: "Routines";
+            add: "Add routine";
+            add-clicked => { Act.add(FormKind.routine, 0); }
+            if Data.routines.length == 0: Nothing { text: "No routines today. Add one you want to keep every day."; vertical-stretch: 1; }
+            if Data.routines.length > 0: ListView {
+                property <int> moves: Keyboard.moves;
+                changed moves => { self.content-y = Keyboard.follow(self.absolute-position, self.width, self.height, self.content-y, self.content-height); }
+                for row in Data.routines: RoutineLine {
+                    entry: row;
+                    tick(on) => { Act.tick-routine(row.id, on); }
+                    start => { Act.focus-routine(row.id); }
+                    log => { Act.add(FormKind.log-pages, row.book); }
+                    edit => { Act.edit(FormKind.routine, row.id); }
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 14px;
+            for top in [1, 3]: HorizontalLayout {
+                spacing: 14px;
+                for side in [0, 1]: Quadrant {
+                    number: top + side;
+                    tasks: Data.boxes[top + side - 1];
+                    preferred-width: 100px;
+                    preferred-height: 100px;
+                    horizontal-stretch: 1;
+                    vertical-stretch: 1;
+                }
+            }
+        }
+    }
+}

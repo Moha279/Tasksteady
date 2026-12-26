@@ -1,0 +1,72 @@
+; The installer people download. GitHub builds it for each version, see .github/workflows/release.yml.
+; One click on Install, for this user only, then Tasksteady opens. The data in %APPDATA%\Tasksteady is not touched.
+#ifndef Version
+  #define Version "0.0.0"
+#endif
+#ifndef Name
+  #define Name "Tasksteady"
+#endif
+#ifndef Exe
+  #define Exe "..\target\release\tasksteady.exe"
+#endif
+
+[Setup]
+AppId={#Name}
+AppName={#Name}
+AppVersion={#Version}
+AppPublisherURL=https://github.com/Moha279/Tasksteady
+DefaultDirName={localappdata}\Programs\{#Name}
+PrivilegesRequired=lowest
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0.22000
+DisableDirPage=yes
+DisableProgramGroupPage=yes
+DisableFinishedPage=yes
+; Windows would ask before closing Tasksteady for an update. The code below closes it without a question.
+CloseApplications=no
+SetupIconFile=..\dist\tasksteady.ico
+UninstallDisplayIcon={app}\tasksteady.ico
+OutputDir=..\dist
+OutputBaseFilename=Tasksteady-Setup
+WizardStyle=modern
+
+[Files]
+Source: "{#Exe}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\tasksteady.ico"; DestDir: "{app}"
+Source: "..\dist\third-party.txt"; DestDir: "{app}"
+Source: "..\LICENSE"; DestDir: "{app}"; DestName: "licence.txt"
+
+[Icons]
+Name: "{userprograms}\{#Name}"; Filename: "{app}\tasksteady.exe"; WorkingDir: "{app}"; IconFilename: "{app}\tasksteady.ico"
+
+[Registry]
+; "Start with Windows" is set in the app. Remove it together with the app.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "{#Name}"; ValueType: none; Flags: uninsdeletevalue dontcreatekey
+
+[Run]
+Filename: "{app}\tasksteady.exe"; Flags: nowait skipifsilent
+
+[UninstallRun]
+; Quit this copy first, or its file cannot be deleted.
+Filename: "powershell.exe"; Parameters: "{code:QuitCommand}"; Flags: runhidden; RunOnceId: "Quit"
+
+[Code]
+{ Ends only the Tasksteady in this folder. An apostrophe in the user's name must not end the text early. }
+function QuitCommand(Param: String): String;
+var
+  Path: String;
+begin
+  Path := ExpandConstant('{app}\tasksteady.exe');
+  StringChangeEx(Path, '''', '''''', True);
+  Result := '-NoProfile -Command "Get-Process tasksteady -ErrorAction Ignore | Where-Object Path -eq ''' + Path +
+    ''' | Stop-Process -Force -PassThru | Wait-Process -Timeout 10"';
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Code: Integer;
+begin
+  Exec('powershell.exe', QuitCommand(''), '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Result := '';
+end;

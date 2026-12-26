@@ -1,0 +1,289 @@
+//! Every Win32 call lives here.
+
+use tasksteady::settings::Rect;
+use slint::winit_030::WinitWindowAccessor;
+use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, Ordering};
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::{Dwm::*, Gdi::*};
+use windows::Win32::System::{Diagnostics::Debug::MessageBeep, Registry::*, Threading::*};
+use windows::Win32::UI::Controls::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{BOOL, HSTRING, PCWSTR, PWSTR, w};
+
+pub fn hwnd(w: &slint::Window) -> Option<HWND> {
+    w.with_winit_window(|w| match w.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Win32(h) => Some(HWND(h.hwnd.get() as *mut _)),
+        _ => None,
+    })?
+}
+
+/// No taskbar button, not in Alt+Tab, present on every virtual desktop, rounded corners.
+pub fn make_floating(h: HWND) {
+    float(h, WS_EX_TOOLWINDOW | WS_EX_LAYERED, DWMWCP_ROUND);
+}
+
+/// The same for the thin line, but a click on it takes the keyboard from nobody, and it is nothing but the line:
+/// the frame and shadow that Windows adds would show as an empty bar 20 pixels high.
+pub fn make_line(h: HWND) {
+    float(h, WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE, DWMWCP_DONOTROUND);
+}
+
+fn float(h: HWND, bits: WINDOW_EX_STYLE, corners: DWM_WINDOW_CORNER_PREFERENCE) {
+    // Windows reads the tool-window style only when a window appears.
+    unsafe {
+        let _ = ShowWindow(h, SW_HIDE);
+        let _ = SetWindowSubclass(h, Some(keep_style), 1, bits.0 as usize);
+        SetWindowLongPtrW(h, GWL_EXSTYLE, GetWindowLongPtrW(h, GWL_EXSTYLE));
+        SetWindowLongPtrW(h, GWL_STYLE, GetWindowLongPtrW(h, GWL_STYLE));
+        let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &corners as *const _ as _, 4);
+        let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+    }
+}
+
+/// winit rewrites the whole style when a window changes size. This keeps our bits in it.
+/// `WS_EX_APPWINDOW` has to go: with it, the window stays behind on its own virtual desktop.
+unsafe extern "system" fn keep_style(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, bits: usize) -> LRESULT {
+    if msg == WM_STYLECHANGING && w.0 as i32 == GWL_EXSTYLE.0 {
+        let style = unsafe { &mut (*(l.0 as *mut STYLESTRUCT)).styleNew };
+        *style = (*style | bits as u32) & !WS_EX_APPWINDOW.0;
+        return LRESULT(0);
+    }
+    // The line is the only window with this bit. It has no frame at all.
+    if msg == WM_STYLECHANGING && w.0 as i32 == GWL_STYLE.0 && bits as u32 & WS_EX_NOACTIVATE.0 != 0 {
+        let style = unsafe { &mut (*(l.0 as *mut STYLESTRUCT)).styleNew };
+        *style = *style & WS_VISIBLE.0 | WS_POPUP.0;
+        return LRESULT(0);
+    }
+    unsafe { DefSubclassProc(h, msg, w, l) }
+}
+
+/// Shows a window that is hidden behind others or minimised, and gives it the keyboard.
+pub fn to_front(h: HWND) {
+    unsafe {
+        if IsIconic(h).as_bool() {
+            let _ = ShowWindow(h, SW_RESTORE);
+        }
+        let _ = SetForegroundWindow(h);
+    }
+}
+
+/// The window that has the keyboard now, as a number that is safe to keep.
+pub fn foreground() -> isize {
+    unsafe { GetForegroundWindow() }.0 as isize
+}
+
+/// Gives the keyboard back. Does nothing if that window is gone.
+pub fn to_front_again(window: isize) {
+    let _ = unsafe { SetForegroundWindow(HWND(window as *mut _)) };
+}
+
+/// The screen a window is on, or the main one.
+pub fn screen_of(window: isize) -> Option<Rect> {
+    screen(unsafe { MonitorFromWindow(HWND(window as *mut _), MONITOR_DEFAULTTOPRIMARY) }).map(|i| to_rect(i.rcWork))
+}
+
+/// Without this, Windows opens each window lower than the one before, partly below the screen.
+pub fn center(h: HWND, screen: Option<Rect>) {
+    let mut r = RECT::default();
+    if let (Some(s), Ok(())) = (screen, unsafe { GetWindowRect(h, &mut r) }) {
+        let (x, y) = (s.x + (s.w - r.right + r.left) / 2, s.y + ((s.h - r.bottom + r.top) / 2).max(0));
+        let _ = unsafe { SetWindowPos(h, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
+    }
+}
+
+/// A white title bar with dark text, also when Windows is dark.
+pub fn make_light(h: HWND) {
+    for (attribute, colour) in [(DWMWA_CAPTION_COLOR, 0xffffff_u32), (DWMWA_TEXT_COLOR, 0x2a2812)] {
+        let _ = unsafe { DwmSetWindowAttribute(h, attribute, &colour as *const _ as _, 4) };
+    }
+}
+
+/// `transparency` is in percent. Works on floating windows only.
+pub fn set_opacity(h: HWND, transparency: u8) {
+    let alpha = 255 - (transparency as u32 * 255 / 100) as u8;
+    let _ = unsafe { SetLayeredWindowAttributes(h, COLORREF(0), alpha, LWA_ALPHA) };
+}
+
+thread_local! {
+    /// The one tooltip window, made when it is first needed.
+    static TIP: Cell<isize> = const { Cell::new(0) };
+}
+
+fn tip_text(tip: HWND, words: &mut [u16]) -> TTTOOLINFOW {
+    TTTOOLINFOW {
+        // The size without the last field is the one that every version of the control accepts.
+        cbSize: std::mem::offset_of!(TTTOOLINFOW, lpReserved) as u32,
+        uFlags: TTF_TRACK | TTF_ABSOLUTE,
+        hwnd: tip,
+        lpszText: PWSTR(words.as_mut_ptr()),
+        ..Default::default()
+    }
+}
+
+/// Shows `text` below the pointer, above every other window.
+pub fn show_tip(text: &str) {
+    let mut words: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    unsafe {
+        let mut tip = HWND(TIP.get() as *mut _);
+        let new = tip.is_invalid();
+        if new {
+            let classes = INITCOMMONCONTROLSEX { dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32, dwICC: ICC_BAR_CLASSES };
+            let _ = InitCommonControlsEx(&classes);
+            let style = WS_POPUP | WINDOW_STYLE(TTS_NOPREFIX | TTS_ALWAYSTIP);
+            let ex = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT;
+            let Ok(made) = CreateWindowExW(ex, TOOLTIPS_CLASSW, None, style, 0, 0, 0, 0, None, None, None, None) else { return };
+            tip = made;
+            TIP.set(tip.0 as isize);
+        }
+        let info = tip_text(tip, &mut words);
+        let info = LPARAM(&info as *const _ as isize);
+        if new {
+            SendMessageW(tip, TTM_ADDTOOLW, None, Some(info));
+            SendMessageW(tip, TTM_SETMAXTIPWIDTH, None, Some(LPARAM(420)));
+            // White on petrol. Windows wants blue, green, red.
+            SendMessageW(tip, TTM_SETTIPBKCOLOR, Some(WPARAM(0x5e5a0e)), None);
+            SendMessageW(tip, TTM_SETTIPTEXTCOLOR, Some(WPARAM(0xffffff)), None);
+            let margin = RECT { left: 6, top: 4, right: 6, bottom: 4 };
+            SendMessageW(tip, TTM_SETMARGIN, None, Some(LPARAM(&margin as *const _ as isize)));
+        }
+        SendMessageW(tip, TTM_UPDATETIPTEXTW, None, Some(info));
+        let mut at = POINT::default();
+        let _ = GetCursorPos(&mut at);
+        let place = |x: i32, y: i32| {
+            let to = LPARAM(((y as u16 as u32) << 16 | x as u16 as u32) as isize);
+            SendMessageW(tip, TTM_TRACKPOSITION, None, Some(to));
+        };
+        let (x, y) = (at.x + 10, at.y + 22);
+        place(x, y);
+        SendMessageW(tip, TTM_TRACKACTIVATE, Some(WPARAM(1)), Some(info));
+        // Its size is known only now. TTM_GETBUBBLESIZE, which should tell it earlier, crashes in this control.
+        let mut r = RECT::default();
+        if let (Some(s), Ok(())) = (screen(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST)), GetWindowRect(tip, &mut r)) {
+            let (s, w, h) = (s.rcWork, r.right - r.left, r.bottom - r.top);
+            place(x.min(s.right - w).max(s.left), if y + h > s.bottom { at.y - h - 10 } else { y });
+        }
+        let _ = SetWindowPos(tip, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+
+pub fn hide_tip() {
+    let tip = HWND(TIP.get() as *mut _);
+    if !tip.is_invalid() {
+        let mut words = [0];
+        let info = tip_text(tip, &mut words);
+        unsafe { SendMessageW(tip, TTM_TRACKACTIVATE, Some(WPARAM(0)), Some(LPARAM(&info as *const _ as isize))) };
+    }
+}
+
+/// Work areas (without the taskbar) in physical pixels, main screen first.
+pub fn screens() -> Vec<Rect> {
+    collect_screens(|info| info.rcWork)
+}
+
+/// The whole main screen, taskbar included.
+pub fn main_screen() -> Option<Rect> {
+    collect_screens(|info| info.rcMonitor).into_iter().next()
+}
+
+fn collect_screens(area: fn(&MONITORINFO) -> RECT) -> Vec<Rect> {
+    unsafe extern "system" fn add(m: HMONITOR, _: HDC, _: *mut RECT, list: LPARAM) -> BOOL {
+        let list = unsafe { &mut *(list.0 as *mut Vec<MONITORINFO>) };
+        list.extend(screen(m));
+        true.into()
+    }
+    let mut found: Vec<MONITORINFO> = Vec::new();
+    let _ = unsafe { EnumDisplayMonitors(None, None, Some(add), LPARAM(&mut found as *mut _ as isize)) };
+    found.sort_by_key(|i| i.dwFlags & MONITORINFOF_PRIMARY == 0);
+    found.iter().map(|i| to_rect(area(i))).collect()
+}
+
+fn screen(m: HMONITOR) -> Option<MONITORINFO> {
+    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe { GetMonitorInfoW(m, &mut info) }.as_bool().then_some(info)
+}
+
+fn to_rect(r: RECT) -> Rect {
+    Rect { x: r.left, y: r.top, w: r.right - r.left, h: r.bottom - r.top }
+}
+
+/// Calls `on_press` on its own thread for every Ctrl+Shift+Space. False if another app owns the shortcut.
+pub fn register_hotkey(on_press: impl Fn() + Send + 'static) -> bool {
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let ours = unsafe { RegisterHotKey(None, 1, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_SPACE.0 as u32) }.is_ok();
+        let _ = tell.send(ours);
+        let mut msg = MSG::default();
+        while ours && unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
+            if msg.message == WM_HOTKEY {
+                on_press();
+            }
+        }
+    });
+    told.recv().unwrap_or(false)
+}
+
+/// True for the first program that uses `name`. A later one wakes the first, which then calls `on_second`.
+pub fn claim_single_instance(name: &str, on_second: impl Fn() + Send + 'static) -> bool {
+    unsafe {
+        let Ok(event) = CreateEventW(None, false, false, &HSTRING::from(format!("Local\\{name}"))) else { return true };
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            // The user started this program, so it may let the first one come to the front.
+            let _ = AllowSetForegroundWindow(ASFW_ANY);
+            let _ = SetEvent(event);
+            return false;
+        }
+        let event = event.0 as isize;
+        std::thread::spawn(move || {
+            while WaitForSingleObject(HANDLE(event as *mut _), INFINITE) == WAIT_OBJECT_0 {
+                on_second();
+            }
+        });
+        true
+    }
+}
+
+const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+
+pub fn autostart_enabled() -> bool {
+    unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN, w!("Tasksteady"), RRF_RT_REG_SZ, None, None, None) }.is_ok()
+}
+
+pub fn autostart(on: bool) -> std::io::Result<()> {
+    let result = if on {
+        let command = HSTRING::from(format!("\"{}\" {}", std::env::current_exe()?.display(), crate::QUIET));
+        let bytes = (command.len() + 1) * 2;
+        unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, RUN, w!("Tasksteady"), REG_SZ.0, Some(command.as_ptr() as _), bytes as u32) }
+    } else {
+        unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, w!("Tasksteady")) }
+    };
+    result.ok().map_err(Into::into)
+}
+
+pub fn play_done_sound() {
+    let _ = unsafe { MessageBeep(MB_ICONASTERISK) };
+}
+
+/// Shows an error without blocking the app. One at a time.
+pub fn alert(text: String) {
+    static OPEN: AtomicBool = AtomicBool::new(false);
+    if !OPEN.swap(true, Ordering::Relaxed) {
+        std::thread::spawn(move || {
+            unsafe { MessageBoxW(None, &HSTRING::from(text), w!("Tasksteady"), MB_ICONWARNING | MB_SETFOREGROUND) };
+            OPEN.store(false, Ordering::Relaxed);
+        });
+    }
+}
+
+/// Used before the first window exists, so it waits for the answer.
+pub fn ask(text: &str) -> bool {
+    let style = MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND;
+    unsafe { MessageBoxW(None, &HSTRING::from(text), w!("Tasksteady"), style) == IDYES }
+}
+
+pub fn tell(text: &str) {
+    unsafe { MessageBoxW(None, &HSTRING::from(text), w!("Tasksteady"), MB_ICONWARNING | MB_SETFOREGROUND) };
+}

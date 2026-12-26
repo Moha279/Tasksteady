@@ -1,0 +1,455 @@
+//! Runs the real screens without a native window.
+
+use crate::{Act, Bar, Data, EdgeWindow, Figure, Form, FormKind, MainWindow, NoteRow, NoteWindow, PinnedWindow, SubjectRow, TaskRow, TimerState, TimerWindow};
+use tasksteady::notes;
+use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+use slint::platform::{Key, Platform, PointerEventButton, WindowAdapter, WindowEvent};
+use slint::{ComponentHandle, Global, LogicalPosition, Model, ModelRc, PhysicalSize, PlatformError, Rgb8Pixel, VecModel};
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::rc::Rc;
+
+struct Headless(Rc<MinimalSoftwareWindow>);
+
+impl Platform for Headless {
+    fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
+        Ok(self.0.clone())
+    }
+}
+
+const WIDTH: usize = 1000;
+
+struct Screen {
+    main: MainWindow,
+    window: Rc<MinimalSoftwareWindow>,
+    pixels: RefCell<Vec<Rgb8Pixel>>,
+}
+
+impl Screen {
+    fn open(tab: i32, tasks: usize) -> Self {
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        slint::platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
+        let main = MainWindow::new().unwrap();
+        let row = |id| TaskRow { id, title: format!("Task {id}").into(), quadrant: 1, ..Default::default() };
+        let rows = ModelRc::from(Rc::new(VecModel::from_iter((1..=tasks as i32).map(row))));
+        let data = Data::get(&main);
+        data.set_tab(tab);
+        data.set_tasks(rows.clone());
+        data.set_boxes(ModelRc::from(Rc::new(VecModel::from(vec![rows, ModelRc::default(), ModelRc::default(), ModelRc::default()]))));
+        main.show().unwrap();
+        window.set_size(PhysicalSize::new(WIDTH as u32, 700));
+        window.dispatch_event(WindowEvent::WindowActiveChanged(true));
+        let screen = Screen { main, window, pixels: RefCell::new(vec![Rgb8Pixel::default(); WIDTH * 700]) };
+        screen.draw();
+        screen
+    }
+
+    fn draw(&self) {
+        slint::platform::update_timers_and_animations();
+        self.window.request_redraw();
+        self.window.draw_if_needed(|r| {
+            r.render(&mut self.pixels.borrow_mut(), WIDTH);
+        });
+    }
+
+    fn press(&self, key: impl Into<slint::SharedString>) {
+        let text = key.into();
+        self.window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        self.window.dispatch_event(WindowEvent::KeyReleased { text });
+        self.draw();
+    }
+
+    /// The tasks whose name can be reached and opened with the given key and Enter.
+    fn reached(&self, key: Key, presses: usize) -> usize {
+        let seen = Rc::new(RefCell::new(BTreeSet::new()));
+        let found = seen.clone();
+        Act::get(&self.main).on_edit(move |kind, id| {
+            if kind == FormKind::Task {
+                found.borrow_mut().insert(id);
+            }
+        });
+        for _ in 0..presses {
+            self.press(key);
+            self.press(Key::Return);
+        }
+        seen.borrow().len()
+    }
+
+    /// Dark petrol pixels in an area: x, y, width, height.
+    fn petrol(&self, (x, y, w, h): (usize, usize, usize, usize)) -> usize {
+        let pixels = self.pixels.borrow();
+        let is_petrol = |p: &Rgb8Pixel| p.r < 60 && (60..130).contains(&p.g) && (60..130).contains(&p.b);
+        (y..y + h).map(|row| pixels[row * WIDTH + x..row * WIDTH + x + w].iter().filter(|p| is_petrol(p)).count()).sum()
+    }
+
+    fn point_at(&self, x: f32, y: f32) {
+        self.window.dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(x, y) });
+        self.draw();
+    }
+}
+
+#[test]
+fn tab_reaches_every_task_in_a_long_list() {
+    assert_eq!(Screen::open(1, 24).reached(Key::Tab, 115), 24);
+}
+
+#[test]
+fn shift_tab_goes_back_up_a_long_list() {
+    let screen = Screen::open(1, 24);
+    screen.reached(Key::Tab, 104);
+    screen.window.dispatch_event(WindowEvent::KeyPressed { text: Key::Shift.into() });
+    assert!(screen.reached(Key::Backtab, 95) >= 22);
+}
+
+#[test]
+fn tab_reaches_every_task_in_a_box() {
+    assert_eq!(Screen::open(0, 12).reached(Key::Tab, 70), 12);
+}
+
+#[test]
+fn pointing_at_a_task_shows_its_play_button() {
+    let screen = Screen::open(0, 1);
+    // The first box's first row; its play button is left of the star.
+    let play = (570, 135, 30, 50);
+    screen.point_at(5.0, 695.0);
+    assert_eq!(screen.petrol(play), 0);
+    screen.point_at(400.0, 153.0);
+    assert!(screen.petrol(play) > 10);
+}
+
+#[test]
+fn a_long_message_stays_inside_the_window() {
+    let screen = Screen::open(0, 1);
+    Data::get(&screen.main).set_message("Added a very long name ".repeat(20).into());
+    screen.draw();
+    let pixels = screen.pixels.borrow();
+    let row = &pixels[655 * WIDTH..656 * WIDTH];
+    let dark = |p: &Rgb8Pixel| p.r < 40 && p.g < 60 && p.b < 60;
+    assert!(dark(&row[40]), "the message is shown");
+    assert!(!dark(&row[5]) && !dark(&row[WIDTH - 5]), "its box ends before the window does");
+}
+
+/// Reports what the callback of a slider or button was given.
+type Fades = Rc<RefCell<Vec<(i32, bool)>>>;
+
+fn headless(width: u32, height: u32) -> Rc<MinimalSoftwareWindow> {
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
+    window.set_size(PhysicalSize::new(width, height));
+    window
+}
+
+/// Presses at the first point, moves through the others and lets go at the last.
+fn drag(window: &MinimalSoftwareWindow, path: &[(f32, f32)]) {
+    let at = |(x, y): (f32, f32)| LogicalPosition::new(x, y);
+    let button = PointerEventButton::Left;
+    window.dispatch_event(WindowEvent::PointerMoved { position: at(path[0]) });
+    window.dispatch_event(WindowEvent::PointerPressed { position: at(path[0]), button });
+    for point in &path[1..] {
+        slint::platform::update_timers_and_animations();
+        window.dispatch_event(WindowEvent::PointerMoved { position: at(*point) });
+    }
+    window.dispatch_event(WindowEvent::PointerReleased { position: at(path[path.len() - 1]), button });
+    slint::platform::update_timers_and_animations();
+}
+
+fn timer_window() -> (TimerWindow, Rc<MinimalSoftwareWindow>, Fades) {
+    let window = headless(260, 128);
+    let timer = TimerWindow::new().unwrap();
+    let fades = Fades::default();
+    let seen = fades.clone();
+    let weak = timer.as_weak();
+    timer.on_fade(move |value, last| {
+        weak.unwrap().set_transparency(value);
+        seen.borrow_mut().push((value, last));
+    });
+    timer.show().unwrap();
+    (timer, window, fades)
+}
+
+#[test]
+fn the_timers_slider_follows_the_mouse() {
+    let (timer, window, fades) = timer_window();
+    timer.set_slider_open(true);
+    drag(&window, &[(115.0, 104.0), (130.0, 104.0), (160.0, 104.0), (195.0, 104.0)]);
+    let seen = fades.borrow();
+    assert!(seen.len() >= 5, "every step of the mouse counts: {seen:?}");
+    assert!(seen.last().unwrap().1 && seen.last().unwrap().0 >= 75, "it ends where the mouse was let go: {seen:?}");
+}
+
+#[test]
+fn holding_the_timers_transparency_button_and_moving_changes_it() {
+    let (timer, window, fades) = timer_window();
+    timer.set_transparency(30);
+    // Idle card: play, transparency, smaller.
+    drag(&window, &[(203.0, 28.0), (215.0, 28.0), (243.0, 28.0)]);
+    assert_eq!(fades.borrow().last(), Some(&(50, true)), "2 pixels are 1 percent");
+    assert!(!timer.get_slider_open(), "moving is not a click");
+    drag(&window, &[(203.0, 28.0)]);
+    assert!(timer.get_slider_open(), "a click still opens the slider");
+}
+
+#[test]
+fn the_lists_transparency_button_and_slider_can_be_dragged() {
+    let window = headless(300, 200);
+    let list = PinnedWindow::new().unwrap();
+    let fades = Fades::default();
+    let (seen, weak) = (fades.clone(), list.as_weak());
+    list.on_fade(move |value, last| {
+        weak.unwrap().set_transparency(value);
+        seen.borrow_mut().push((value, last));
+    });
+    list.set_transparency(20);
+    list.show().unwrap();
+    drag(&window, &[(247.0, 22.0), (257.0, 22.0), (287.0, 22.0)]);
+    assert_eq!(fades.borrow().last(), Some(&(40, true)));
+    fades.borrow_mut().clear();
+    drag(&window, &[(247.0, 22.0)]);
+    drag(&window, &[(115.0, 52.0), (150.0, 52.0), (240.0, 52.0)]);
+    let seen = fades.borrow();
+    assert!(seen.len() >= 4 && seen.last().unwrap().0 >= 75, "{seen:?}");
+}
+
+#[test]
+fn a_click_beside_the_form_closes_it() {
+    let screen = Screen::open(0, 1);
+    let closed = Rc::new(RefCell::new(0));
+    let count = closed.clone();
+    let weak = screen.main.as_weak();
+    Form::get(&screen.main).on_cancel(move || {
+        *count.borrow_mut() += 1;
+        weak.unwrap().invoke_close_form();
+    });
+    Form::get(&screen.main).set_kind(FormKind::Wish);
+    screen.main.invoke_open_form();
+    screen.draw();
+    drag(&screen.window, &[(500.0, 290.0)]);
+    assert_eq!(*closed.borrow(), 0, "a click on an empty part of the form keeps it open");
+    drag(&screen.window, &[(500.0, 350.0), (600.0, 350.0), (900.0, 350.0)]);
+    assert_eq!(*closed.borrow(), 0, "selecting text and letting go outside keeps it open");
+    drag(&screen.window, &[(100.0, 600.0)]);
+    assert_eq!(*closed.borrow(), 1);
+}
+
+/// The Notes page with one note that is saved into the row, as the app does it.
+fn note_page(title: &str, text: &str) -> (Screen, Rc<VecModel<NoteRow>>) {
+    let screen = Screen::open(6, 0);
+    let rows = Rc::new(VecModel::from(vec![NoteRow { id: 1, title: title.into(), text: text.into(), at: "Today, 09:00".into() }]));
+    Data::get(&screen.main).set_notes(rows.clone().into());
+    let save = |rows: &VecModel<NoteRow>, title: &str, text: &str| {
+        rows.set_row_data(0, NoteRow { title: title.into(), text: text.into(), ..rows.row_data(0).unwrap() });
+    };
+    let all = rows.clone();
+    Act::get(&screen.main).on_note_typed(move |_, title, text, cursor| {
+        // Every key replaces the row, as in the app.
+        let split = notes::split_title(&title, &text, cursor.max(0) as usize);
+        let at = split.as_ref().map_or(-1, |s| s.2 as i32);
+        let (title, text, _) = split.unwrap_or((title.into(), text.into(), 0));
+        save(&all, &title, &text);
+        at
+    });
+    let all = rows.clone();
+    Act::get(&screen.main).on_note_joined(move |_, title, text| {
+        let (title, text, at) = notes::join_title(&title, &text);
+        save(&all, &title, &text);
+        at as i32
+    });
+    Data::get(&screen.main).set_fresh_note(1);
+    screen.draw();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    screen.draw();
+    (screen, rows)
+}
+
+fn type_text(screen: &Screen, text: &str) {
+    for letter in text.chars() {
+        screen.press(letter);
+    }
+}
+
+fn note(rows: &VecModel<NoteRow>) -> (String, String) {
+    let row = rows.row_data(0).unwrap();
+    (row.title.into(), row.text.into())
+}
+
+#[test]
+fn a_new_note_takes_the_first_line_as_its_title() {
+    let (screen, rows) = note_page("", "");
+    type_text(&screen, "Shop");
+    screen.press(Key::Return);
+    type_text(&screen, "oats");
+    screen.press(Key::Return);
+    type_text(&screen, "tea");
+    assert_eq!(note(&rows), ("Shop".into(), "oats\ntea".into()));
+}
+
+#[test]
+fn enter_and_backspace_split_and_join_the_title() {
+    let (screen, rows) = note_page("Shoplist", "oats");
+    screen.press(Key::Home);
+    (0..4).for_each(|_| screen.press(Key::RightArrow));
+    screen.press(Key::Return);
+    assert_eq!(note(&rows), ("Shop".into(), "list\noats".into()));
+    screen.press(Key::Backspace);
+    assert_eq!(note(&rows), ("Shoplist".into(), "oats".into()));
+    type_text(&screen, "-");
+    assert_eq!(note(&rows).0, "Shop-list", "the cursor stays where the lines met");
+}
+
+#[test]
+fn arrow_keys_move_between_title_and_text() {
+    let (screen, rows) = note_page("A", "b");
+    screen.press(Key::DownArrow);
+    type_text(&screen, "x");
+    screen.press(Key::UpArrow);
+    screen.press(Key::End);
+    type_text(&screen, "y");
+    assert_eq!(note(&rows), ("Ay".into(), "xb".into()));
+}
+
+#[test]
+fn copying_a_note_puts_title_and_text_on_the_clipboard() {
+    struct Clip(Rc<MinimalSoftwareWindow>, Rc<RefCell<String>>);
+    impl Platform for Clip {
+        fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
+            Ok(self.0.clone())
+        }
+        fn set_clipboard_text(&self, text: &str, clipboard: slint::platform::Clipboard) {
+            if clipboard == slint::platform::Clipboard::DefaultClipboard {
+                self.1.replace(text.into());
+            }
+        }
+    }
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    let copied = Rc::new(RefCell::new(String::new()));
+    slint::platform::set_platform(Box::new(Clip(window.clone(), copied.clone()))).unwrap();
+    window.set_size(PhysicalSize::new(270, 190));
+    let note = NoteWindow::new().unwrap();
+    note.set_note_title("Shop".into());
+    note.set_note_text("oats\ntea".into());
+    note.show().unwrap();
+    slint::platform::update_timers_and_animations();
+    // Copy, transparency, close, from the right: 6 px, then 28 px each.
+    drag(&window, &[(194.0, 17.0)]);
+    assert_eq!(*copied.borrow(), "Shop\noats\ntea");
+    assert_eq!((note.get_note_title().as_str(), note.get_note_text().as_str()), ("Shop", "oats\ntea"));
+}
+
+#[test]
+fn undo_is_offered_only_with_its_message() {
+    let screen = Screen::open(6, 0);
+    let undone = Rc::new(RefCell::new(0));
+    let count = undone.clone();
+    Act::get(&screen.main).on_undo(move || *count.borrow_mut() += 1);
+    let data = Data::get(&screen.main);
+    data.set_message("Note deleted".into());
+    screen.draw();
+    let click = |from: usize, to: usize| {
+        undone.replace(0);
+        (from..to).step_by(6).for_each(|x| drag(&screen.window, &[(x as f32, 660.0)]));
+        *undone.borrow()
+    };
+    assert_eq!(click(380, 620), 0);
+    data.set_undo(true);
+    screen.draw();
+    assert_eq!(click(380, 530), 0, "the words stay free");
+    assert!(click(530, 620) > 0, "the button is behind them");
+}
+
+#[test]
+fn start_needs_no_choice_and_the_buttons_follow_the_timer() {
+    let screen = Screen::open(5, 0);
+    let data = Data::get(&screen.main);
+    data.set_length_text("25".into());
+    data.set_rest(5);
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let act = Act::get(&screen.main);
+    let note = |name: &'static str| {
+        let calls = calls.clone();
+        move || calls.borrow_mut().push(name)
+    };
+    act.on_play_pause(note("play"));
+    act.on_stop(note("stop"));
+    act.on_take_break(note("break"));
+    let clicks = |state| {
+        data.set_timer(state);
+        screen.draw();
+        calls.borrow_mut().clear();
+        // The row of large buttons, from left to right.
+        for x in (60..330).step_by(15) {
+            drag(&screen.window, &[(x as f32, 368.0)]);
+        }
+        let mut seen = calls.borrow().clone();
+        seen.dedup();
+        seen
+    };
+    assert_eq!(clicks(TimerState::Idle), ["play"]);
+    assert_eq!(clicks(TimerState::Running), ["play", "stop"]);
+    assert_eq!(clicks(TimerState::Offer), ["break", "stop"]);
+    assert_eq!(clicks(TimerState::Break), ["stop"]);
+    data.set_rest(0);
+    assert_eq!(clicks(TimerState::Finished), ["stop"], "no break is wanted");
+}
+
+#[test]
+fn a_long_title_scrolls_with_the_cursor() {
+    let (screen, rows) = note_page(&"A long line that was pasted without a break. ".repeat(12), "end");
+    // The first note stands beside "New note": count the letters in the lower half of its card.
+    let ink = || {
+        let pixels = screen.pixels.borrow();
+        let rows = (230..345).flat_map(|y| (330..620).map(move |x| y * WIDTH + x));
+        rows.filter(|i| pixels[*i].r < 60).count()
+    };
+    assert!(ink() > 500, "the title goes on below its third line");
+    let before = screen.pixels.borrow().clone();
+    screen.press(Key::DownArrow);
+    type_text(&screen, "x");
+    assert_eq!(note(&rows).1, "end", "the title has more lines");
+    (0..40).for_each(|_| screen.press(Key::DownArrow));
+    type_text(&screen, "y");
+    assert!(note(&rows).1.contains('y'));
+    let same = screen.pixels.borrow().iter().zip(&before).filter(|(a, b)| a == b).count();
+    assert!(before.len() - same > 1000, "the note scrolls to the text");
+}
+
+#[test]
+fn a_click_on_the_line_brings_the_timer_back() {
+    let window = headless(240, 7);
+    let edge = EdgeWindow::new().unwrap();
+    let clicks = Rc::new(RefCell::new(0));
+    let count = clicks.clone();
+    edge.on_open(move || *count.borrow_mut() += 1);
+    edge.show().unwrap();
+    // The pointer stops at the very top of the screen.
+    drag(&window, &[(3.0, 0.0)]);
+    drag(&window, &[(236.0, 6.0)]);
+    assert_eq!(*clicks.borrow(), 2);
+}
+
+#[test]
+fn a_subject_can_be_opened_to_delete_it() {
+    let screen = Screen::open(5, 0);
+    let data = Data::get(&screen.main);
+    let row = |key, title: &str| SubjectRow { key, title: title.into(), ..Default::default() };
+    data.set_subjects(ModelRc::from(Rc::new(VecModel::from(vec![row(0, "All focus"), row(7, "Math")]))));
+    // The app always fills these. An empty row keeps the page narrow.
+    data.set_subject_bars(ModelRc::from(Rc::new(VecModel::from(vec![Bar::default(); 7]))));
+    data.set_subject_figures(ModelRc::from(Rc::new(VecModel::from(vec![Figure::default(); 3]))));
+    let opened = Rc::new(RefCell::new(BTreeSet::new()));
+    let seen = opened.clone();
+    Act::get(&screen.main).on_edit(move |kind, id| {
+        assert_eq!(kind, FormKind::List);
+        seen.borrow_mut().insert(id);
+    });
+    let click_right_side = || {
+        for x in [880, 910, 940] {
+            (60..700).step_by(8).for_each(|y| drag(&screen.window, &[(x as f32, y as f32)]));
+        }
+    };
+    click_right_side();
+    assert!(opened.borrow().is_empty(), "all focus time is no subject");
+    data.set_subject(7);
+    screen.draw();
+    click_right_side();
+    assert_eq!(*opened.borrow(), BTreeSet::from([7]));
+}

@@ -1,0 +1,255 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import { Data, Act } from "data.slint";
+import { Keyboard, Press, Label, Small, Icon, IconButton, FadeButton, TransparencySlider } from "parts.slint";
+
+component NoteIcon inherits IconButton {
+    tint: Theme.note-ink;
+    hover-fill: Theme.note-hover;
+    ring: Theme.note-ink;
+}
+
+// Two fields that behave like one text: its first line is large, the rest normal.
+component NoteText inherits VerticalLayout {
+    in-out property <string> title;
+    in-out property <string> text;
+    // Gets the keyboard as soon as it is on screen.
+    in property <bool> first;
+    callback typed(title: string, text: string, cursor: int) -> int;
+    callback joined(title: string, text: string) -> int;
+    callback got-keyboard();
+    public function copy() { whole.select-all(); whole.copy(); }
+    function save(cursor: int) {
+        let at = root.typed(root.title, root.text, cursor);
+        if (at >= 0) {
+            body.focus();
+            body.set-selection-offsets(at, at);
+        }
+    }
+    padding-left: 12px;
+    padding-right: 10px;
+    padding-bottom: 8px;
+    spacing: 2px;
+    start := Timer {
+        interval: 1ms;
+        running: root.first;
+        triggered => { head.focus(); root.got-keyboard(); }
+    }
+    // Scrolls until the line with the cursor shows.
+    function show(top: length, line: length) {
+        if (top < -area.content-y) { area.content-y = -top; }
+        if (top + line > area.height - area.content-y) { area.content-y = min(0px, area.height - top - line); }
+    }
+    area := Flickable {
+        vertical-stretch: 1;
+        content-width: self.width;
+        content-height: max(self.height, body.y + body.preferred-height);
+        mouse-drag-pan-enabled: false;
+        if root.title == "" && root.text == "" && head.preedit-text == "": Label { x: 0; y: 0; width: 100%; height: 26px; text: "Write or paste something"; font-size: 19px; color: #7d6f3a; }
+        head := TextInput {
+            property <length> caret;
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: self.preferred-height;
+            text <=> root.title;
+            color: Theme.ink;
+            font-size: 19px;
+            font-weight: 700;
+            single-line: false;
+            wrap: word-wrap;
+            selection-background-color: Theme.note-ink;
+            selection-foreground-color: white;
+            accessible-role: text-input;
+            accessible-label: "Title, the first line of the note";
+            edited => { root.save(self.cursor-position-byte-offset); }
+            cursor-position-changed(p) => {
+                self.caret = p.y;
+                root.show(p.y, 27px);
+            }
+            key-pressed(event) => {
+                if (event.text == Key.DownArrow && !event.modifiers.shift && self.caret > self.height - 30px) { body.focus(); body.set-selection-offsets(0, 0); return accept; }
+                reject
+            }
+        }
+        body := TextInput {
+            property <length> caret;
+            x: 0;
+            y: head.height + 2px;
+            width: 100%;
+            // Down to the end of the note, so that a click anywhere below the title reaches it.
+            height: max(self.preferred-height, area.height - self.y);
+            text <=> root.text;
+            color: Theme.ink;
+            font-size: 14.5px;
+            single-line: false;
+            wrap: word-wrap;
+            selection-background-color: Theme.note-ink;
+            selection-foreground-color: white;
+            accessible-role: text-input;
+            accessible-label: "Text of the note";
+            edited => { root.save(-1); }
+            cursor-position-changed(p) => {
+                self.caret = p.y;
+                root.show(self.y + p.y, 22px);
+            }
+            key-pressed(event) => {
+                if (event.text == Key.Backspace && self.cursor-position-byte-offset == 0 && self.anchor-position-byte-offset == 0) {
+                    let at = root.joined(root.title, root.text);
+                    head.focus();
+                    head.set-selection-offsets(at, at);
+                    return accept;
+                }
+                if (event.text == Key.UpArrow && !event.modifiers.shift && self.caret < 2px) { head.focus(); return accept; }
+                reject
+            }
+        }
+    }
+    // Only for copying title and text together.
+    Rectangle {
+        height: 0px;
+        clip: true;
+        whole := TextInput { visible: false; enabled: false; single-line: false; text: root.text == "" ? root.title : root.title + "\n" + root.text; }
+    }
+}
+
+component Paper inherits Rectangle {
+    background: Theme.note;
+    border-width: 1px;
+    border-color: Theme.note-line;
+    border-radius: 8px;
+}
+
+export component Notes inherits VerticalLayout {
+    property <length> gap: 14px;
+    property <length> card: (area.width - 2 * root.gap - 10px) / 3;
+    property <length> tall: 238px;
+    spacing: 14px;
+    HorizontalLayout {
+        height: 32px;
+        spacing: 14px;
+        cross-axis-alignment: center;
+        Label { text: "Notes"; font-size: 22px; font-weight: 700; overflow: clip; }
+        Small { text: "Keep something for a moment. Copy it, then delete it."; horizontal-stretch: 1; }
+    }
+    area := ScrollView {
+        property <int> moves: Keyboard.moves;
+        changed moves => { self.content-y = Keyboard.follow(self.absolute-position, self.width, self.height, self.content-y, self.content-height); }
+        vertical-stretch: 1;
+        content-width: self.width - 10px;
+        content-height: max(self.height - 10px, (floor(Data.notes.length / 3) + 1) * (root.tall + root.gap));
+        new := Press {
+            x: 0;
+            y: 0;
+            width: root.card;
+            height: root.tall;
+            radius: 8px;
+            label: "New note";
+            border-width: 2px;
+            border-color: Theme.edge;
+            background: self.hover ? Theme.tint : transparent;
+            clicked => { Act.add-note(); }
+            HorizontalLayout {
+                alignment: center;
+                cross-axis-alignment: center;
+                spacing: 8px;
+                Icon { commands: Icons.plus; }
+                Label { text: "New note"; color: Theme.kept; font-weight: 600; overflow: clip; }
+            }
+        }
+        for note[i] in Data.notes: Paper {
+            x: mod(i + 1, 3) * (root.card + root.gap);
+            y: floor((i + 1) / 3) * (root.tall + root.gap);
+            width: root.card;
+            height: root.tall;
+            VerticalLayout {
+                HorizontalLayout {
+                    height: 36px;
+                    padding-left: 12px;
+                    padding-right: 6px;
+                    cross-axis-alignment: center;
+                    Small { text: note.at; horizontal-stretch: 1; color: Theme.note-ink; }
+                    NoteIcon { icon: Icons.copy; label: "Copy the note"; clicked => { words.copy(); Act.note-copied(); } }
+                    NoteIcon {
+                        icon: Icons.float;
+                        label: Data.floating-note == note.id ? "Stop floating" : "Float above other apps";
+                        background: self.hover || Data.floating-note == note.id ? Theme.note-hover : transparent;
+                        clicked => { Act.float-note(Data.floating-note == note.id ? 0 : note.id); }
+                    }
+                    NoteIcon { icon: Icons.trash; label: "Delete the note"; clicked => { Act.delete-note(note.id); } }
+                }
+                words := NoteText {
+                    vertical-stretch: 1;
+                    title <=> note.title;
+                    text <=> note.text;
+                    first: Data.fresh-note == note.id;
+                    got-keyboard => { Data.fresh-note = 0; area.content-y = 0px; }
+                    typed(title, text, cursor) => { return Act.note-typed(note.id, title, text, cursor); }
+                    joined(title, text) => { return Act.note-joined(note.id, title, text); }
+                }
+            }
+        }
+    }
+}
+
+// The one note that floats above other apps.
+export component NoteWindow inherits Window {
+    in-out property <string> note-title;
+    in-out property <string> note-text;
+    in property <int> transparency;
+    property <bool> slider-open;
+    // The transparency is being dragged.
+    property <bool> fading;
+    callback typed(title: string, text: string, cursor: int) -> int;
+    callback joined(title: string, text: string) -> int;
+    callback unfloat();
+    callback fade(value: int, final: bool);
+
+    title: "Tasksteady note";
+    no-frame: true;
+    always-on-top: true;
+    background: Theme.note;
+    default-font-family: Theme.text-font;
+    default-font-size: 14.5px;
+    width: 270px;
+    height: root.slider-open ? 218px : 190px;
+
+    Paper {
+        VerticalLayout {
+            WindowMoveArea {
+                height: 34px;
+                enabled: !root.fading;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 6px;
+                    cross-axis-alignment: center;
+                    Small { text: root.fading ? "Transparency " + root.transparency + "%" : "Note"; color: Theme.note-ink; horizontal-stretch: 1; }
+                    NoteIcon { icon: Icons.copy; label: "Copy the note"; clicked => { words.copy(); } }
+                    FadeButton {
+                        tint: Theme.note-ink;
+                        hover-fill: Theme.note-hover;
+                        ring: Theme.note-ink;
+                        value: root.transparency;
+                        held <=> root.fading;
+                        changed(value, final) => { root.fade(value, final); }
+                        clicked => { root.slider-open = !root.slider-open; }
+                    }
+                    NoteIcon { icon: Icons.close; label: "Back to the Notes page"; clicked => { root.unfloat(); } }
+                }
+            }
+            if root.slider-open: HorizontalLayout {
+                height: 28px;
+                padding-left: 12px;
+                padding-right: 12px;
+                TransparencySlider { value: root.transparency; track: Theme.note-line; fill: Theme.note-ink; changed(value, final) => { root.fade(value, final); } }
+            }
+            words := NoteText {
+                vertical-stretch: 1;
+                title <=> root.note-title;
+                text <=> root.note-text;
+                typed(title, text, cursor) => { return root.typed(title, text, cursor); }
+                joined(title, text) => { return root.joined(title, text); }
+            }
+        }
+    }
+}

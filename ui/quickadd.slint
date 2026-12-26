@@ -1,0 +1,33 @@
+import { Theme } from "theme.slint";
+import { Field } from "parts.slint";
+
+// One line that opens over any app. Rust closes it when it loses the keyboard.
+export component QuickAddWindow inherits Window {
+    callback save(text: string);
+    callback cancel();
+    title: "Tasksteady quick add";
+    no-frame: true;
+    always-on-top: true;
+    background: Theme.kept;
+    default-font-family: Theme.text-font;
+    default-font-size: 14.5px;
+    width: 520px;
+    height: 54px;
+    forward-focus: line;
+    FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == Key.Escape) { root.cancel(); return accept; }
+            reject
+        }
+        HorizontalLayout {
+            padding: 10px;
+            line := Field {
+                first: true;
+                label: "New task for Inbox";
+                hint: "Write a task for Inbox. End with !1 to !4 for its priority";
+                accepted => { root.save(self.text); }
+            }
+        }
+    }
+}

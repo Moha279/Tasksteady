@@ -1,0 +1,239 @@
+use crate::db::Db;
+use crate::tasks::lists;
+use rusqlite::{OptionalExtension, Result};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    Card,
+    Pill,
+    Edge,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Floating {
+    pub x: i32,
+    pub y: i32,
+    pub transparency: u8,
+    pub mode: Mode,
+    pub shown: bool,
+}
+
+pub fn get(db: &Db, key: &str) -> Result<Option<String>> {
+    db.conn.query_row("SELECT value FROM setting WHERE key = ?1", [key], |r| r.get(0)).optional()
+}
+
+pub fn set(db: &Db, key: &str, value: &str) -> Result<()> {
+    db.conn.execute("INSERT OR REPLACE INTO setting(key, value) VALUES(?1, ?2)", [key, value])?;
+    Ok(())
+}
+
+/// The closed groups, as "page/heading".
+pub fn folded(db: &Db) -> Result<Vec<String>> {
+    Ok(get(db, "folded")?.unwrap_or_default().lines().map(String::from).collect())
+}
+
+/// Closes an open group and opens a closed one.
+pub fn toggle_fold(db: &Db, group: &str) -> Result<()> {
+    let mut all = folded(db)?;
+    let before = all.len();
+    all.retain(|g| g != group);
+    if all.len() == before {
+        all.push(group.into());
+    }
+    set(db, "folded", &all.join("\n"))
+}
+
+/// Keys are "timer", "pinned" and "note".
+pub fn load_floating(db: &Db, key: &str) -> Result<Floating> {
+    // Far outside every screen: `place` turns this into the corner of the main one.
+    let first = if key == "timer" {
+        Floating { x: 1_000_000, y: 1_000_000, transparency: 30, mode: Mode::Card, shown: true }
+    } else if key == "note" {
+        // Below the place of the list.
+        Floating { x: 1_000_000, y: 480, transparency: 0, mode: Mode::Card, shown: false }
+    } else {
+        // Below the close button of a maximised window.
+        Floating { x: 1_000_000, y: 100, transparency: 20, mode: Mode::Card, shown: false }
+    };
+    Ok(get(db, key)?.and_then(|v| parse(&v)).unwrap_or(first))
+}
+
+pub fn save_floating(db: &Db, key: &str, f: &Floating) -> Result<()> {
+    let mode = match f.mode {
+        Mode::Card => "card",
+        Mode::Pill => "pill",
+        Mode::Edge => "edge",
+    };
+    set(db, key, &format!("{} {} {} {mode} {}", f.x, f.y, f.transparency, f.shown))
+}
+
+fn parse(value: &str) -> Option<Floating> {
+    let mut parts = value.split(' ');
+    let mut next = || parts.next();
+    Some(Floating {
+        x: next()?.parse().ok()?,
+        y: next()?.parse().ok()?,
+        transparency: clamp_transparency(next()?.parse().ok()?),
+        mode: match next()? {
+            "card" => Mode::Card,
+            "pill" => Mode::Pill,
+            "edge" => Mode::Edge,
+            _ => return None,
+        },
+        shown: next()?.parse().ok()?,
+    })
+}
+
+/// The nearest step of 5, from 0 to 80. More than 80 would make a window impossible to find.
+/// The list that floats above other apps.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PinnedList {
+    Today,
+    Inbox,
+    Next7,
+    Own(i64),
+}
+
+pub fn pinned_list(db: &Db) -> Result<Option<PinnedList>> {
+    let Some(name) = get(db, "pinned_list")? else { return Ok(None) };
+    Ok(match name.as_str() {
+        "" => None,
+        "inbox" => Some(PinnedList::Inbox),
+        "next7" => Some(PinnedList::Next7),
+        // Also when its own list was deleted.
+        _ => {
+            let own = lists(db)?.into_iter().find(|(id, _)| id.to_string() == name);
+            Some(own.map_or(PinnedList::Today, |(id, _)| PinnedList::Own(id)))
+        }
+    })
+}
+
+pub fn set_pinned_list(db: &Db, list: Option<PinnedList>) -> Result<()> {
+    let name = match list {
+        None => String::new(),
+        Some(PinnedList::Today) => "today".into(),
+        Some(PinnedList::Inbox) => "inbox".into(),
+        Some(PinnedList::Next7) => "next7".into(),
+        Some(PinnedList::Own(id)) => id.to_string(),
+    };
+    set(db, "pinned_list", &name)
+}
+
+pub fn clamp_transparency(percent: i32) -> u8 {
+    ((percent.clamp(0, 80) + 2) / 5 * 5) as u8
+}
+
+/// Where to put a window so all of it is visible. `screens[0]` is the main screen.
+pub fn place(saved: (i32, i32), size: (i32, i32), screens: &[Rect]) -> (i32, i32) {
+    let overlap = |s: &Rect| {
+        let w = (saved.0 + size.0).min(s.x + s.w) - saved.0.max(s.x);
+        let h = (saved.1 + size.1).min(s.y + s.h) - saved.1.max(s.y);
+        w.max(0) as i64 * h.max(0) as i64
+    };
+    let Some(main) = screens.first() else { return saved };
+    let screen = screens.iter().filter(|s| overlap(s) > 0).max_by_key(|s| overlap(s)).unwrap_or(main);
+    let fit = |at: i32, len: i32, from: i32, room: i32| at.min(from + room - len).max(from);
+    (fit(saved.0, size.0, screen.x, screen.w), fit(saved.1, size.1, screen.y, screen.h))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db;
+
+    const MAIN: Rect = Rect { x: 0, y: 0, w: 1920, h: 1080 };
+    const SECOND: Rect = Rect { x: 1920, y: 0, w: 1920, h: 1080 };
+
+    #[test]
+    fn transparency_is_clamped() {
+        assert_eq!([-3, 42, 43, 95].map(clamp_transparency), [0, 40, 45, 80]);
+    }
+
+    #[test]
+    fn floating_settings_survive() {
+        let db = db::open_memory();
+        assert_eq!(load_floating(&db, "timer").unwrap().transparency, 30);
+        assert_eq!(load_floating(&db, "pinned").unwrap().transparency, 20);
+        let f = Floating { x: -40, y: 900, transparency: 55, mode: Mode::Pill, shown: false };
+        save_floating(&db, "timer", &f).unwrap();
+        assert_eq!(load_floating(&db, "timer").unwrap(), f);
+        assert_eq!(load_floating(&db, "pinned").unwrap().transparency, 20);
+    }
+
+    #[test]
+    fn pinned_list_survives_restart() {
+        let db = db::open_memory();
+        assert_eq!(pinned_list(&db).unwrap(), None);
+        let study = crate::tasks::add_list(&db, "Study").unwrap();
+        for list in [PinnedList::Today, PinnedList::Inbox, PinnedList::Next7, PinnedList::Own(study)] {
+            set_pinned_list(&db, Some(list)).unwrap();
+            assert_eq!(pinned_list(&db).unwrap(), Some(list));
+        }
+        crate::tasks::delete_list(&db, study).unwrap();
+        assert_eq!(pinned_list(&db).unwrap(), Some(PinnedList::Today), "a deleted list");
+        set_pinned_list(&db, None).unwrap();
+        assert_eq!(pinned_list(&db).unwrap(), None);
+    }
+
+    #[test]
+    fn a_new_list_is_not_the_deleted_one() {
+        let db = db::open_memory();
+        let study = crate::tasks::add_list(&db, "Study").unwrap();
+        set_pinned_list(&db, Some(PinnedList::Own(study))).unwrap();
+        crate::tasks::delete_list(&db, study).unwrap();
+        crate::tasks::add_list(&db, "Shopping").unwrap();
+        assert_eq!(pinned_list(&db).unwrap(), Some(PinnedList::Today));
+    }
+
+    #[test]
+    fn unreadable_settings_fall_back() {
+        let db = db::open_memory();
+        set(&db, "timer", "nonsense").unwrap();
+        assert_eq!(load_floating(&db, "timer").unwrap().transparency, 30);
+    }
+
+    #[test]
+    fn visible_position_is_kept() {
+        assert_eq!(place((2000, 100), (260, 90), &[MAIN, SECOND]), (2000, 100));
+    }
+
+    #[test]
+    fn missing_screen_returns_to_main() {
+        assert_eq!(place((2000, 100), (260, 90), &[MAIN]), (1660, 100));
+    }
+
+    #[test]
+    fn half_hidden_is_pulled_in() {
+        assert_eq!(place((-100, 1050), (260, 90), &[MAIN, SECOND]), (0, 990));
+        assert_eq!(place((3700, 5), (260, 90), &[MAIN, SECOND]), (3580, 5));
+    }
+
+    #[test]
+    fn window_larger_than_screen_shows_its_top_left() {
+        assert_eq!(place((50, 50), (4000, 2000), &[MAIN]), (0, 0));
+    }
+
+    #[test]
+    fn first_start_puts_timer_bottom_right() {
+        let f = load_floating(&db::open_memory(), "timer").unwrap();
+        assert_eq!(place((f.x, f.y), (260, 90), &[MAIN]), (1660, 990));
+    }
+
+    #[test]
+    fn groups_stay_closed_until_toggled_again() {
+        let db = crate::db::open_memory();
+        toggle_fold(&db, "1/My lists").unwrap();
+        toggle_fold(&db, "0/Morning").unwrap();
+        assert_eq!(folded(&db).unwrap(), ["1/My lists", "0/Morning"]);
+        toggle_fold(&db, "1/My lists").unwrap();
+        assert_eq!(folded(&db).unwrap(), ["0/Morning"]);
+    }
+}

@@ -1,0 +1,223 @@
+import { ListView } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import { Data, Act, FormKind, TimerState, SubjectRow } from "data.slint";
+import { Keyboard, Press, Label, Small, Panel, Nothing, Divider, Button, IconButton, Field, Select, Switch } from "parts.slint";
+import { Bars } from "bars.slint";
+
+component Line inherits HorizontalLayout {
+    in property <string> text;
+    height: 38px;
+    spacing: 5px;
+    cross-axis-alignment: center;
+    Label { text: root.text; horizontal-stretch: 1; min-width: 40px; }
+    @children
+}
+
+component Choice inherits Button {
+    in property <bool> on;
+    main: root.on;
+    accessible-role: radio-button;
+    accessible-checkable: true;
+    accessible-checked: root.on;
+}
+
+component Clock inherits Rectangle {
+    property <bool> resting: Data.timer == TimerState.break || Data.timer == TimerState.offer;
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 0;
+        width: min(parent.width, parent.height);
+        height: self.width;
+        border-radius: self.width / 2;
+        border-width: self.width * 0.05;
+        border-color: Theme.kept-0;
+        if Data.ring != "": Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: 200;
+            viewbox-height: 200;
+            commands: Data.ring;
+            stroke: root.resting ? Theme.rest : Theme.kept;
+            stroke-width: parent.border-width;
+        }
+        VerticalLayout {
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            alignment: center;
+            Text { text: Data.clock; color: Theme.ink; font-family: Theme.number-font; font-size: parent.width * 0.24; font-weight: 600; horizontal-alignment: center; }
+            HorizontalLayout {
+                padding-left: parent.width * 0.14;
+                padding-right: parent.width * 0.14;
+                Small { text: Data.what; horizontal-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 20px; }
+            }
+        }
+    }
+}
+
+component Subject inherits HorizontalLayout {
+    in property <SubjectRow> entry;
+    spacing: 4px;
+    height: 40px;
+    cross-axis-alignment: center;
+    Press {
+        property <bool> on: Data.subject == root.entry.key;
+        label: root.entry.title;
+        height: 36px;
+        horizontal-stretch: 1;
+        accessible-role: list-item;
+        accessible-item-selected: self.on;
+        background: self.on ? Theme.tint : self.hover ? #eef3f3 : transparent;
+        clicked => { Act.open-subject(root.entry.key); }
+        if self.on: Rectangle { x: 0; width: 4px; background: Theme.kept; }
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 8px;
+            spacing: 10px;
+            Label { text: root.entry.title; font-size: 15px; font-weight: 600; horizontal-stretch: 1; min-width: 40px; }
+            Small { text: "today " + root.entry.today; font-family: Theme.number-font; }
+            Label { width: 92px; text: root.entry.total; font-family: Theme.number-font; font-weight: 600; horizontal-alignment: right; }
+        }
+    }
+    IconButton { icon: Icons.play; label: root.entry.key == 0 ? "Start without a subject" : "Start the timer for " + root.entry.title; clicked => { Act.focus-subject(root.entry.key); } }
+}
+
+export component Focus inherits HorizontalLayout {
+    property <bool> over: Data.timer == TimerState.finished || Data.timer == TimerState.offer;
+    property <bool> busy: Data.timer == TimerState.running || Data.timer == TimerState.paused;
+    property <bool> free: Data.timer == TimerState.idle || Data.timer == TimerState.offer;
+    spacing: 14px;
+    Rectangle {
+        width: 330px;
+        background: Theme.paper;
+        border-radius: 8px;
+        VerticalLayout {
+            padding: 14px;
+            padding-left: 16px;
+            padding-right: 16px;
+            Switch { options: ["Pomodoro", "Stopwatch"]; picked: Data.stopwatch ? 1 : 0; size: 30px; chosen(i) => { Act.set-stopwatch(i == 1); } }
+            Rectangle { height: 10px; }
+            // Takes the height that is left first, and the list of sessions the rest.
+            Clock { min-height: 120px; max-height: 180px; vertical-stretch: 1000; }
+            Rectangle { height: 6px; }
+            HorizontalLayout {
+                height: 34px;
+                spacing: 6px;
+                alignment: center;
+                cross-axis-alignment: center;
+                if Data.timer == TimerState.idle && !Data.stopwatch: Choice { text: "25"; label: "25 minutes"; on: Data.length-text == "25"; clicked => { Data.length-text = "25"; } }
+                if Data.timer == TimerState.idle && !Data.stopwatch: Choice { text: "55"; label: "55 minutes"; on: Data.length-text == "55"; clicked => { Data.length-text = "55"; } }
+                if Data.timer == TimerState.idle && !Data.stopwatch: Field { width: 60px; label: "Minutes to focus, up to 180"; kind: number; text <=> Data.length-text; changed text => { Act.set-length(self.text); } accepted => { Act.play-pause(); } }
+                if Data.timer == TimerState.idle && !Data.stopwatch: Label { text: "min"; }
+            }
+            HorizontalLayout {
+                height: 50px;
+                spacing: 8px;
+                alignment: center;
+                cross-axis-alignment: center;
+                if !root.over && Data.timer != TimerState.break: Button {
+                    height: 36px;
+                    min-width: 110px;
+                    main: true;
+                    text: Data.timer == TimerState.running ? "Pause" : Data.timer == TimerState.paused ? "Continue" : "Start";
+                    clicked => { Act.play-pause(); }
+                }
+                if root.busy: Button { height: 36px; text: "Stop and save"; clicked => { Act.stop(); } }
+                if root.over && Data.rest > 0: Button { height: 36px; min-width: 110px; main: true; text: "Start break"; clicked => { Act.take-break(); } }
+                if root.over: Button { height: 36px; text: Data.rest > 0 ? "Skip" : "Done"; main: Data.rest == 0; clicked => { Act.stop(); } }
+                if Data.timer == TimerState.break: Button { height: 36px; main: true; text: "End break"; clicked => { Act.stop(); } }
+            }
+            Line {
+                text: "Focus on";
+                Select { width: 200px; height: 32px; list-width: 298px; what: "Focus on"; options: Data.focus-on; picked <=> Data.focus-pick; chosen(i) => { Act.choose(i); } }
+            }
+            Line {
+                text: "Break";
+                for minutes in [0, 5, 10]: Choice {
+                    enabled: Data.timer != TimerState.break;
+                    text: minutes == 0 ? "Off" : minutes;
+                    label: minutes == 0 ? "No break" : minutes + " minutes of break";
+                    on: Data.rest == minutes;
+                    clicked => { Data.rest-text = minutes; }
+                }
+                if Data.timer != TimerState.break: Field { width: 54px; height: 30px; label: "Minutes of break, up to 60"; kind: number; text <=> Data.rest-text; changed text => { Act.set-rest(self.text); } }
+                if Data.timer == TimerState.break: Label { width: 54px; text: Data.rest-text; horizontal-alignment: center; }
+                Label { text: "min"; overflow: clip; }
+            }
+            Line {
+                text: "Break starts";
+                Switch { width: 200px; options: ["When I click", "By itself"]; picked: Data.rest-auto ? 1 : 0; opacity: Data.rest > 0 ? 1 : 0.5; chosen(i) => { Act.set-rest-auto(i == 1); } }
+            }
+            Rectangle { height: 8px; }
+            Label { height: 26px; text: "Today's sessions"; font-size: 15px; font-weight: 700; }
+            if Data.sessions.length == 0: Nothing { text: "Press Start. You need not choose anything first."; vertical-stretch: 1; }
+            if Data.sessions.length > 0: ListView {
+                min-height: 76px;
+                property <int> moves: Keyboard.moves;
+                changed moves => { self.content-y = Keyboard.follow(self.absolute-position, self.width, self.height, self.content-y, self.content-height); }
+                for session in Data.sessions: VerticalLayout {
+                    padding-right: 8px;
+                    Divider { }
+                    HorizontalLayout {
+                        height: 37px;
+                        spacing: 10px;
+                        cross-axis-alignment: center;
+                        Small { width: 34px; text: session.at; font-family: Theme.number-font; }
+                        Label { text: session.minutes; font-family: Theme.number-font; horizontal-stretch: 1; min-width: 40px; }
+                        Select { width: 168px; height: 30px; list-width: 290px; plain: true; what: "This session was for"; options: Data.focus-on; picked <=> session.pick; chosen(i) => { Act.assign(session.id, i); } }
+                    }
+                }
+            }
+        }
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 14px;
+        Panel {
+            heading: "Subjects";
+            add: "Add subject";
+            add-clicked => { Act.add(FormKind.list, 0); }
+            vertical-stretch: 0;
+            ListView {
+                property <int> moves: Keyboard.moves;
+                // Shows up to 5; more of them scroll.
+                height: min(Data.subjects.length, 5) * 40px;
+                changed moves => { self.content-y = Keyboard.follow(self.absolute-position, self.width, self.height, self.content-y, self.content-height); }
+                for row in Data.subjects: HorizontalLayout { padding-right: 8px; Subject { entry: row; } }
+            }
+            if Data.subjects.length == 1: Nothing { text: "A subject is one of your lists, for example Math. Add one to see the hours you put into it."; }
+        }
+        Panel {
+            heading: Data.subject-title;
+            add: Data.subject > 0 ? "Edit or delete" : "";
+            add-clicked => { Act.edit(FormKind.list, Data.subject); }
+            vertical-stretch: 1;
+            HorizontalLayout {
+                spacing: 10px;
+                for figure in Data.subject-figures: Rectangle {
+                    height: 62px;
+                    horizontal-stretch: 1;
+                    background: #f3f7f7;
+                    border-radius: 6px;
+                    VerticalLayout {
+                        padding: 8px;
+                        padding-left: 12px;
+                        Small { text: figure.words; }
+                        Label { text: figure.value; font-family: Theme.number-font; font-size: 22px; font-weight: 600; overflow: clip; }
+                    }
+                }
+            }
+            HorizontalLayout {
+                height: 32px;
+                spacing: 4px;
+                cross-axis-alignment: center;
+                Small { text: Data.subject-total; horizontal-stretch: 1; }
+                IconButton { icon: Icons.back; label: "Week before"; enabled: Data.earlier-week; opacity: Data.earlier-week ? 1 : 0; clicked => { Act.turn-week(1); } }
+                Small { text: Data.subject-week; width: 170px; horizontal-alignment: center; }
+                IconButton { icon: Icons.next; label: "Week after"; enabled: Data.later-week; opacity: Data.later-week ? 1 : 0; clicked => { Act.turn-week(-1); } }
+            }
+            Bars { bars: Data.subject-bars; numbers: true; vertical-stretch: 1; }
+        }
+    }
+}

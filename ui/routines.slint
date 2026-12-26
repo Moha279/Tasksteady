@@ -1,0 +1,143 @@
+import { ListView } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import { Data, Act, FormKind, WeekLine, Mark } from "data.slint";
+import { Keyboard, GroupHead, Label, Small, Panel, Nothing, Divider, Button, LinkButton, CheckBox, NameButton, ProgressLine } from "parts.slint";
+
+component Square inherits Rectangle {
+    in property <Mark> mark;
+    in property <length> size: 22px;
+    width: root.size;
+    height: root.size;
+    border-radius: root.size / 4.4;
+    border-width: root.mark == Mark.planned ? 1.5px : 0px;
+    border-color: #c6d3d3;
+    background: root.mark == Mark.kept ? Theme.kept : root.mark == Mark.missed ? Theme.missed : transparent;
+    if root.mark == Mark.kept && root.size > 20px: Path { width: 12px; height: 12px; viewbox-width: 12; viewbox-height: 12; commands: "M2 6.2 5 9l5-6"; stroke: white; stroke-width: 2px; }
+}
+
+component Cell inherits Rectangle {
+    in property <WeekLine> line;
+    in property <int> day;
+    property <Mark> mark: root.line.marks[root.day];
+    property <bool> now: root.day == Data.weekday;
+    width: 52px;
+    background: root.now ? #f1f6f6 : transparent;
+    accessible-role: text;
+    accessible-label: Data.days[root.day] + ": " + (root.mark == Mark.kept ? "kept" : root.mark == Mark.missed ? "missed" : root.mark == Mark.planned ? "planned" : root.mark == Mark.open ? "not done yet" : "day off");
+    if root.now && root.line.tick && root.mark != Mark.off: CheckBox {
+        checked: root.mark == Mark.kept;
+        label: root.line.title + " today";
+        clicked => { Act.tick-routine(root.line.id, root.mark != Mark.kept); }
+    }
+    if !(root.now && root.line.tick) && root.mark != Mark.open && root.mark != Mark.off: Square { mark: root.mark; }
+    if !root.line.tick && root.mark == Mark.open: Small { text: root.line.amount; font-family: Theme.number-font; }
+}
+
+component Key inherits HorizontalLayout {
+    in property <Mark> mark;
+    in property <string> text;
+    spacing: 6px;
+    cross-axis-alignment: center;
+    if root.mark != Mark.off: Square { mark: root.mark; size: 14px; }
+    Small { text: root.text; }
+}
+
+export component Routines inherits HorizontalLayout {
+    property <bool> show-finished;
+    spacing: 14px;
+    Panel {
+        width: 296px;
+        heading: "Books";
+        add: "Add book";
+        add-clicked => { Act.add(FormKind.book, 0); }
+        if Data.books.length == 0: Nothing { text: "Add the book you are reading now."; }
+        if Data.books.length > 0: ListView {
+            property <int> moves: Keyboard.moves;
+            changed moves => { self.content-y = Keyboard.follow(self.absolute-position, self.width, self.height, self.content-y, self.content-height); }
+            for book[i] in Data.books: VerticalLayout {
+                padding-right: 8px;
+                if i > 0: Divider { }
+                Rectangle { height: 8px; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    cross-axis-alignment: center;
+                    NameButton { text: book.title; bold: true; clicked => { Act.edit(FormKind.book, book.id); } }
+                    Button { text: "Log pages"; clicked => { Act.add(FormKind.log-pages, book.id); } }
+                }
+                Rectangle { height: 8px; }
+                ProgressLine { value: book.page / book.total; }
+                Small { text: "Page " + book.page + " of " + book.total; font-family: Theme.number-font; height: 28px; }
+            }
+        }
+        if Data.finished.length > 0: Divider { }
+        if Data.finished.length > 0: HorizontalLayout {
+            alignment: start;
+            LinkButton { text: "Finished: " + Data.finished.length + (root.show-finished ? ", hide" : ", show"); clicked => { root.show-finished = !root.show-finished; } }
+        }
+        if root.show-finished && Data.finished.length > 0: ListView {
+            property <int> moves: Keyboard.moves;
+            changed moves => { self.content-y = Keyboard.follow(self.absolute-position, self.width, self.height, self.content-y, self.content-height); }
+            for book in Data.finished: HorizontalLayout {
+                height: 34px;
+                padding-right: 8px;
+                cross-axis-alignment: center;
+                NameButton { text: book.title; clicked => { Act.edit(FormKind.book, book.id); } }
+                LinkButton { text: "Read again"; clicked => { Act.read-again(book.id); } }
+            }
+        }
+        if Data.books.length == 0 && !root.show-finished: Rectangle { vertical-stretch: 1; }
+    }
+    Panel {
+        heading: "My week";
+        horizontal-stretch: 1;
+        add: "Add routine";
+        add-clicked => { Act.add(FormKind.routine, 0); }
+        if Data.week.length == 0: Nothing { text: "Add something you want to do every day, like exercise or reading. You will see here which days you kept it."; vertical-stretch: 1; }
+        if Data.week.length > 0: HorizontalLayout {
+            height: 24px;
+            padding-right: 12px;
+            Rectangle { horizontal-stretch: 1; }
+            for day[i] in Data.days: Small {
+                text: day;
+                width: 52px;
+                horizontal-alignment: center;
+                color: i == Data.weekday ? Theme.ink : Theme.soft;
+                font-weight: i == Data.weekday ? 600 : 400;
+            }
+        }
+        if Data.week.length > 0: ListView {
+            property <int> moves: Keyboard.moves;
+            changed moves => { self.content-y = Keyboard.follow(self.absolute-position, self.width, self.height, self.content-y, self.content-height); }
+            for line in Data.week: VerticalLayout {
+                padding-right: 12px;
+                if line.heading != "": VerticalLayout {
+                    padding-top: 6px;
+                    padding-bottom: 2px;
+                    GroupHead { text: line.heading; folded: line.folded; inside: line.inside; clicked => { Act.fold(line.heading); } }
+                }
+                if line.heading == "": Divider { }
+                if line.title != "": HorizontalLayout {
+                    height: 40px;
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 8px;
+                        cross-axis-alignment: center;
+                        NameButton { text: line.title; bold: true; fills: false; clicked => { Act.edit(FormKind.routine, line.id); } }
+                        Small { text: line.note; }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    for i in 7: Cell { line: line; day: i; }
+                }
+            }
+        }
+        if Data.week.length > 0: HorizontalLayout {
+            height: 24px;
+            spacing: 18px;
+            alignment: start;
+            Key { mark: Mark.kept; text: "Kept"; }
+            Key { mark: Mark.missed; text: "Missed"; }
+            Key { mark: Mark.planned; text: "Planned"; }
+            Key { mark: Mark.off; text: "Empty: day off"; }
+        }
+    }
+}

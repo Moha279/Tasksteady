@@ -1,0 +1,190 @@
+import { Theme, Icons } from "theme.slint";
+import { TimerState } from "data.slint";
+import { Tips, Press, IconButton, FadeButton, LinkButton, CheckBox, ProgressLine, TransparencySlider } from "parts.slint";
+
+component DarkIcon inherits IconButton {
+    tint: Theme.dark-icon;
+    hover-fill: Theme.dark-hover;
+    ring: Theme.dark-focus;
+}
+
+component Clock inherits Press {
+    in property <string> text;
+    in property <length> size;
+    ring: Theme.dark-focus;
+    height: root.size + 2px;
+    width: words.preferred-width;
+    changed hover => { Tips.over(self.hover && self.enabled ? root.label : ""); }
+    words := Text {
+        text: root.text;
+        color: Theme.dark-text;
+        font-family: Theme.number-font;
+        font-size: root.size;
+        font-weight: 600;
+        vertical-alignment: center;
+    }
+}
+
+export component TimerWindow inherits Window {
+    in property <TimerState> state;
+    // A break is wanted at all.
+    in property <bool> rests: true;
+    in property <bool> pill;
+    in property <string> clock: "55:00";
+    in property <string> what;
+    in property <bool> has-task;
+    in property <bool> task-done;
+    in property <float> progress;
+    in property <int> transparency;
+    in-out property <bool> slider-open;
+    // The transparency is being dragged.
+    property <bool> fading;
+    property <bool> busy: root.state == TimerState.running || root.state == TimerState.paused;
+    property <bool> over: root.state == TimerState.finished || root.state == TimerState.offer;
+    property <string> leave: root.state == TimerState.offer ? "Skip" : "Done";
+
+    callback cycle-length();
+    callback play-pause();
+    callback stop();
+    callback take-break();
+    callback finish-task();
+    callback set-pill(on: bool);
+    callback to-edge();
+    callback fade(value: int, final: bool);
+
+    title: "Tasksteady timer";
+    no-frame: true;
+    always-on-top: true;
+    background: Theme.ink;
+    default-font-family: Theme.text-font;
+    default-font-size: 14px;
+    width: root.pill ? 236px : 260px;
+    height: root.pill ? 40px : root.slider-open ? 128px : 92px;
+
+    WindowMoveArea {
+        enabled: !root.fading;
+        if root.pill: HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 8px;
+            spacing: 4px;
+            Clock {
+                y: (parent.height - self.height) / 2;
+                size: 17px;
+                text: root.clock;
+                label: "Change length: 55, 25 or count up. Any other length: Focus page";
+                enabled: root.state == TimerState.idle;
+                clicked => { root.cycle-length(); }
+            }
+            Rectangle { width: 4px; }
+            Text {
+                text: root.what;
+                color: Theme.dark-text;
+                font-size: 12.5px;
+                overflow: elide;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+            if root.over && root.rests: VerticalLayout { alignment: center; LinkButton { text: "Break"; tint: Theme.dark-bar; clicked => { root.take-break(); } } }
+            if root.over: VerticalLayout { alignment: center; LinkButton { text: root.leave; tint: Theme.dark-bar; clicked => { root.stop(); } } }
+            if !root.over: VerticalLayout {
+                alignment: center;
+                DarkIcon {
+                    icon: root.state == TimerState.running ? Icons.pause : root.state == TimerState.break ? Icons.stop : Icons.play;
+                    label: root.state == TimerState.running ? "Pause" : root.state == TimerState.break ? "End break" : "Start";
+                    clicked => { if (root.state == TimerState.break) { root.stop(); } else { root.play-pause(); } }
+                }
+            }
+            if !root.over: VerticalLayout { alignment: center; DarkIcon { icon: Icons.card; label: "Bigger"; clicked => { root.set-pill(false); } } }
+            if !root.over: VerticalLayout { alignment: center; DarkIcon { icon: Icons.edge; label: "Shrink to a line at the top of the screen. Click the line to get it back"; clicked => { root.to-edge(); } } }
+        }
+        if !root.pill: VerticalLayout {
+            padding: 12px;
+            padding-left: 14px;
+            padding-right: 14px;
+            alignment: start;
+            HorizontalLayout {
+                height: 32px;
+                spacing: 4px;
+                Clock {
+                    size: 30px;
+                    text: root.clock;
+                    label: "Change length: 55, 25 or count up. Any other length: Focus page";
+                    enabled: root.state == TimerState.idle;
+                    clicked => { root.cycle-length(); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                if root.over && root.rests: LinkButton { text: "Break"; tint: Theme.dark-bar; clicked => { root.take-break(); } }
+                if root.over: LinkButton { text: root.leave; tint: Theme.dark-bar; clicked => { root.stop(); } }
+                if !root.over && root.state != TimerState.break: DarkIcon {
+                    icon: root.state == TimerState.running ? Icons.pause : Icons.play;
+                    label: root.state == TimerState.running ? "Pause" : "Start";
+                    clicked => { root.play-pause(); }
+                }
+                if root.busy || root.state == TimerState.break: DarkIcon {
+                    icon: Icons.stop;
+                    label: root.busy ? "Stop and save" : "End break";
+                    clicked => { root.stop(); }
+                }
+                if !root.over: FadeButton {
+                    tint: Theme.dark-icon;
+                    hover-fill: Theme.dark-hover;
+                    ring: Theme.dark-focus;
+                    value: root.transparency;
+                    held <=> root.fading;
+                    changed(value, final) => { root.fade(value, final); }
+                    clicked => { root.slider-open = !root.slider-open; }
+                }
+                if !root.over: DarkIcon { icon: Icons.pill; label: "Smaller"; clicked => { root.slider-open = false; root.set-pill(true); } }
+            }
+            HorizontalLayout {
+                height: 28px;
+                spacing: 9px;
+                if root.has-task: VerticalLayout {
+                    alignment: center;
+                    CheckBox {
+                        tint: #9fc4c4;
+                        mark: Theme.ink;
+                        ring: white;
+                        checked: root.task-done;
+                        label: "Finish " + root.what;
+                        clicked => { root.finish-task(); }
+                    }
+                }
+                Text { text: root.fading ? "Transparency " + root.transparency + "%" : root.what; color: Theme.dark-text; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
+            }
+            Rectangle {
+                height: 8px;
+                ProgressLine { height: 3px; background: Theme.dark-track; fill: Theme.dark-bar; value: root.progress; }
+            }
+            if root.slider-open: TransparencySlider {
+                value: root.transparency;
+                ink: Theme.dark-text;
+                track: Theme.dark-track;
+                fill: Theme.dark-bar;
+                held <=> root.fading;
+                changed(value, final) => { root.fade(value, final); }
+            }
+        }
+    }
+}
+
+// A thin line along the top of the screen. Clicks pass through it.
+export component EdgeWindow inherits Window {
+    in property <float> progress;
+    callback open();
+    title: "Tasksteady edge";
+    no-frame: true;
+    always-on-top: true;
+    background: #8fa3a5;
+    // Short, so that window corners and most browser tabs below it stay free.
+    width: 240px;
+    height: 7px;
+    Press {
+        width: 100%;
+        height: 100%;
+        radius: 0px;
+        label: "Show the timer again";
+        clicked => { root.open(); }
+        Rectangle { x: 0; width: parent.width * clamp(root.progress, 0, 1); background: Theme.ink; }
+    }
+}

@@ -1,0 +1,217 @@
+// What the main window shows. Rust fills Data and answers Act; the screens only draw.
+
+export enum Mark { kept, missed, open, planned, off }
+export enum TimerState { idle, running, paused, finished, offer, break }
+export enum FormKind { task, routine, book, goal, week-goal, wish, list, log-pages }
+
+export struct TaskRow { id: int, title: string, quadrant: int, due: string, late: bool, done: bool, star: bool }
+// `heading` is set on the first row of a group, with the number of rows in it. A closed group is one row without a title.
+export struct RoutineRow { id: int, title: string, heading: string, folded: bool, inside: int, kind: int, amount: int, target: int, done: bool, book: int }
+export struct WeekLine { id: int, title: string, heading: string, folded: bool, inside: int, note: string, tick: bool, amount: string, marks: [Mark] }
+export struct BookRow { id: int, title: string, page: int, total: int }
+export struct ListRow { key: int, title: string, heading: string, folded: bool, inside: int, count: int }
+export struct CheckRow { id: int, title: string, done: bool }
+export struct GoalRow { id: int, title: string, done: bool, bar: bool, value: float, note: string, move: string }
+// `number` 0 is the whole year. It has no picture.
+export struct QuarterRow { number: int, title: string, picture: image, goals: [GoalRow], current: bool, open: bool }
+
+// One row of the pinned list: a task or a routine.
+export struct PinRow { is-task: bool, task: TaskRow, routine: RoutineRow }
+
+export struct Bar { label: string, minutes: int, part: float, now: bool }
+// `key` 0 is all focus time. Above that it is a list.
+export struct SubjectRow { key: int, title: string, today: string, total: string }
+export struct SessionRow { id: int, at: string, minutes: string, pick: int }
+// One day of the line on Home. `at` runs from 0 to 1 across, `value` and `dot` from 0 to 1 upwards.
+export struct DayPoint { shown: bool, at: float, value: float, dot: float, words: string, day: string }
+export struct AxisMark { at: float, text: string, now: bool }
+export struct Figure { value: string, unit: string, words: string }
+export struct NoteRow { id: int, title: string, text: string, at: string }
+
+export global Data {
+    // 0 Today, 1 Tasks, 2 Routines, 3 Goals, 4 Home, 5 Focus, 6 Notes. The numbers are stored, so they do not follow the order on screen.
+    in-out property <int> tab: 4;
+    in property <string> message;
+    // The message offers to take the last step back.
+    in property <bool> undo;
+
+    in-out property <bool> month;
+    in property <string> steady-value;
+    in property <string> steady-words;
+    // Drawn in a box of 1000 by 1000.
+    in property <string> steady-line;
+    in property <string> steady-area;
+    in property <string> steady-last;
+    in property <[DayPoint]> points;
+    in property <int> slots: 7;
+    in property <[AxisMark]> axis;
+    in property <[PinRow]> plan;
+    in property <string> plan-words;
+    in property <string> plan-more;
+    in property <string> week-focus;
+    in property <[Bar]> week-bars;
+    in property <[Figure]> figures;
+
+    // The one timer, as the floating window shows it.
+    in property <TimerState> timer;
+    in property <string> clock;
+    in property <string> what;
+    // The part of the ring that is filled, in a box of 200 by 200.
+    in property <string> ring;
+    in property <bool> stopwatch;
+    in-out property <string> length-text;
+    in property <int> rest;
+    in-out property <string> rest-text;
+    in property <bool> rest-auto;
+    in property <[string]> focus-on;
+    in-out property <int> focus-pick;
+    in property <[SessionRow]> sessions;
+    in property <[SubjectRow]> subjects;
+    in property <int> subject;
+    in property <string> subject-title;
+    in property <[Figure]> subject-figures;
+    in property <[Bar]> subject-bars;
+    in property <string> subject-week;
+    in property <string> subject-total;
+    in property <bool> earlier-week;
+    in property <bool> later-week;
+
+    in property <[NoteRow]> notes;
+    in property <int> floating-note;
+    // The note that gets the keyboard as soon as it is on screen.
+    in-out property <int> fresh-note;
+
+    in property <string> date;
+    in property <int> kept;
+    in property <int> planned;
+    in property <[RoutineRow]> routines;
+    in property <[[TaskRow]]> boxes;
+    // The list on the pinned window: 0 Inbox, -1 Next 7 days, -9 Today, above 0 an own list. -100 means none.
+    in property <int> pinned: -100;
+
+    in property <int> list;
+    in property <string> list-title;
+    in property <[ListRow]> lists;
+    in property <[TaskRow]> tasks;
+
+    in property <[BookRow]> books;
+    in property <[BookRow]> finished;
+    in property <[WeekLine]> week;
+    in property <int> weekday;
+
+    in property <int> year;
+    in property <bool> earlier;
+    in property <bool> later;
+    in property <string> totals;
+    in property <string> day-line;
+    in property <[CheckRow]> week-goals;
+    in property <[CheckRow]> wishes;
+    in property <[QuarterRow]> quarters;
+
+    out property <[string]> priorities: ["Urgent and important", "Important, not urgent", "Urgent, not important", "Neither"];
+    out property <[string]> days: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+}
+
+export global Act {
+    callback tab(index: int);
+    callback pin(key: int);
+    callback open-list(key: int);
+    // Opens or closes a group on the open tab.
+    callback fold(heading: string);
+
+    callback add-line(text: string);
+    callback finish-task(id: int, done: bool);
+    callback star(id: int, on: bool);
+    callback focus-task(id: int);
+    callback restore(id: int);
+    pure callback carry(id: int) -> data-transfer;
+    callback drop-task(data: data-transfer, quadrant: int);
+
+    callback show-month(on: bool);
+
+    callback play-pause();
+    callback stop();
+    callback take-break();
+    callback set-stopwatch(on: bool);
+    callback set-length(text: string);
+    callback set-rest(text: string);
+    callback set-rest-auto(on: bool);
+    // Both take a place in `Data.focus-on`.
+    callback choose(index: int);
+    callback assign(session: int, index: int);
+    callback open-subject(key: int);
+    callback focus-subject(key: int);
+    callback turn-week(by: int);
+
+    callback add-note();
+    // Saves a note. When a line break came into the title, its rest moves to the text,
+    // and the new place of the cursor there is returned. Otherwise -1.
+    callback note-typed(id: int, title: string, text: string, cursor: int) -> int;
+    // Moves the first line of the text up into the title. Returns the place of the cursor there.
+    callback note-joined(id: int, title: string, text: string) -> int;
+    callback note-copied();
+    callback delete-note(id: int);
+    callback float-note(id: int);
+    callback undo();
+
+    callback tick-routine(id: int, on: bool);
+    callback focus-routine(id: int);
+    callback read-again(id: int);
+
+    callback finish-week-goal(id: int, done: bool);
+    callback finish-goal(id: int, done: bool);
+    callback move-goal(id: int);
+    callback promote(id: int);
+    callback turn-year(by: int);
+    callback pick-day(quarter: int, column: int, row: int);
+    callback step-day(by: int);
+
+    // `preset` is the quadrant, quarter or book the new thing belongs to.
+    callback add(kind: FormKind, preset: int);
+    callback edit(kind: FormKind, id: int);
+}
+
+export struct Date { year: int, month: int, day: int }
+
+export global Form {
+    in property <FormKind> kind;
+    // 0 while adding.
+    in property <int> id;
+    in property <string> heading;
+    in property <string> save-text;
+    in-out property <string> error;
+    in-out property <string> name;
+
+    in-out property <int> priority;
+    in property <[string]> lists;
+    in-out property <int> list;
+    in property <[string]> goals;
+    in-out property <int> goal;
+    in-out property <bool> has-due;
+    in-out property <Date> due;
+    pure callback date-text(date: Date) -> string;
+    // For the calendar.
+    pure callback month-text(date: Date) -> string;
+    pure callback blanks-before(date: Date) -> int;
+    pure callback days-in(date: Date) -> int;
+    pure callback moved(date: Date, months: int, days: int) -> Date;
+    // Sets the due date to today plus `after` days.
+    callback due-in(after: int);
+
+    in-out property <int> part;
+    in-out property <[bool]> days;
+    in-out property <int> measure;
+    in-out property <string> amount;
+    in property <[string]> books;
+    in-out property <int> book;
+
+    in-out property <string> total;
+    in-out property <string> page;
+    in-out property <string> per-day;
+    in property <[string]> quarters;
+    in-out property <int> quarter;
+
+    callback save();
+    callback delete();
+    callback cancel();
+}

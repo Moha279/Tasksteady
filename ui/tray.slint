@@ -1,0 +1,24 @@
+export component Tray inherits SystemTrayIcon {
+    in property <bool> timer-shown;
+    in property <bool> autostart;
+    in property <bool> shortcut: true;
+    in property <image> picture;
+    callback pressed();
+    callback open();
+    callback toggle-timer();
+    callback quick-add();
+    callback toggle-autostart();
+    callback quit();
+    icon: root.picture;
+    clicked => { root.pressed(); }
+    tooltip: "Tasksteady";
+    title: "Tasksteady";
+    Menu {
+        MenuItem { title: "Open"; activated => { root.open(); } }
+        MenuItem { title: root.timer-shown ? "Hide timer" : "Show timer"; activated => { root.toggle-timer(); } }
+        MenuItem { title: root.shortcut ? "Quick add\u{9}Ctrl+Shift+Space" : "Quick add (shortcut in use by another app)"; activated => { root.quick-add(); } }
+        MenuSeparator { }
+        MenuItem { title: "Start with Windows"; checkable: true; checked: root.autostart; activated => { root.toggle-autostart(); } }
+        MenuItem { title: "Quit"; activated => { root.quit(); } }
+    }
+}

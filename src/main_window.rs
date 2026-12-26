@@ -1,0 +1,845 @@
+//! The main window: filling the pages, and everything a click there does.
+//! Home, Focus and Notes have their own files for what goes beyond that.
+
+use crate::app::{App, when_created};
+use crate::{Act, Data, Date, Form, FormKind, MainWindow, view, win};
+use crate::{BookRow, CheckRow, GoalRow, ListRow, NoteRow, PinRow, QuarterRow, RoutineRow, SessionRow, SubjectRow, TaskRow, WeekLine};
+use chrono::{Datelike, Days};
+use tasksteady::day::{Day, Quarter};
+use tasksteady::focus::{Phase, Rest, Target};
+use tasksteady::notes::Note;
+use tasksteady::reading::{Logged, NewBook};
+use tasksteady::routines::{Kind, Part, Routine};
+use tasksteady::tasks::{Task, TaskInput, clean_title};
+use tasksteady::{goals, reading, routines, score, settings, tasks};
+use slint::{ComponentHandle, DataTransfer, Global, Model, ModelRc, SharedString, VecModel};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+type Rows<T> = Rc<VecModel<T>>;
+
+/// Page numbers, as in `Data.tab`.
+pub const HOME: i32 = 4;
+pub const FOCUS: i32 = 5;
+const NOTES: i32 = 6;
+
+/// What the user looks at. Kept while the window is closed, so it opens at the same place.
+pub struct Place {
+    pub tab: Cell<i32>,
+    pub list: Cell<i32>,
+    year: Cell<i32>,
+    picked: Cell<Option<Day>>,
+    /// Home shows a month, not a week.
+    pub month: Cell<bool>,
+    /// The subject shown on Focus. 0 is all focus time.
+    pub subject: Cell<i64>,
+    pub weeks_back: Cell<i32>,
+}
+
+impl Place {
+    pub fn new(today: Day) -> Self {
+        Place {
+            tab: Cell::new(HOME),
+            list: Cell::new(view::INBOX),
+            year: Cell::new(today.year()),
+            picked: Cell::new(None),
+            month: Cell::new(false),
+            subject: Cell::new(0),
+            weeks_back: Cell::new(0),
+        }
+    }
+
+    /// Goals moves on to the new year if it showed the current one.
+    pub fn new_day(&self, before: Day, now: Day) {
+        if self.year.get() == before.year() {
+            self.year.set(now.year());
+        }
+    }
+}
+
+/// What the choices in the form's lists stand for, in the same order.
+#[derive(Default)]
+struct Choices {
+    lists: Vec<Option<i64>>,
+    goals: Vec<Option<i64>>,
+    books: Vec<Option<i64>>,
+    quarters: Vec<Quarter>,
+}
+
+pub struct Main {
+    pub window: MainWindow,
+    routines: Rows<RoutineRow>,
+    boxes: [Rows<TaskRow>; 4],
+    lists: Rows<ListRow>,
+    tasks: Rows<TaskRow>,
+    books: Rows<BookRow>,
+    finished: Rows<BookRow>,
+    week: Rows<WeekLine>,
+    week_goals: Rows<CheckRow>,
+    wishes: Rows<CheckRow>,
+    quarters: Rows<QuarterRow>,
+    pub plan: Rows<PinRow>,
+    pub focus_on: Rows<SharedString>,
+    pub sessions: Rows<SessionRow>,
+    pub subjects: Rows<SubjectRow>,
+    pub notes: Rows<NoteRow>,
+    /// The whole year, then its four quarters.
+    goals: [Rows<GoalRow>; 5],
+    choices: RefCell<Choices>,
+}
+
+/// Changes only the rows that differ, so the keyboard focus and the scroll position stay.
+pub fn sync<T: Clone + PartialEq + 'static>(model: &VecModel<T>, new: Vec<T>) {
+    while model.row_count() > new.len() {
+        model.remove(model.row_count() - 1);
+    }
+    for (i, row) in new.into_iter().enumerate() {
+        match model.row_data(i) {
+            None => model.push(row),
+            Some(old) if old != row => model.set_row_data(i, row),
+            Some(_) => {}
+        }
+    }
+}
+
+/// How a closed group is remembered.
+fn group(tab: i32, heading: &str) -> String {
+    format!("{tab}/{heading}")
+}
+
+fn texts<'a>(items: impl IntoIterator<Item = &'a str>) -> ModelRc<SharedString> {
+    ModelRc::new(VecModel::from_iter(items.into_iter().map(SharedString::from)))
+}
+
+/// Up to a million, which is enough for pages and minutes.
+fn number(text: &str) -> Option<u32> {
+    text.trim().parse().ok().filter(|n| *n <= 1_000_000)
+}
+
+fn position(ids: &[Option<i64>], id: Option<i64>) -> i32 {
+    ids.iter().position(|i| *i == id).unwrap_or(0) as i32
+}
+
+impl App {
+    pub fn open_main(self: &Rc<Self>) {
+        self.check_day();
+        if let Some(main) = &*self.main.borrow() {
+            if let Some(h) = win::hwnd(main.window.window()) {
+                win::to_front(h);
+            }
+            return;
+        }
+        let result = (|| {
+            let window = MainWindow::new()?;
+            window.set_picture(crate::app::icon(64));
+            crate::tips::connect(&window);
+            let main = Main {
+                routines: Rows::default(),
+                boxes: Default::default(),
+                lists: Rows::default(),
+                tasks: Rows::default(),
+                books: Rows::default(),
+                finished: Rows::default(),
+                week: Rows::default(),
+                week_goals: Rows::default(),
+                wishes: Rows::default(),
+                quarters: Rows::default(),
+                plan: Rows::default(),
+                focus_on: Rows::default(),
+                sessions: Rows::default(),
+                subjects: Rows::default(),
+                notes: Rows::default(),
+                goals: Default::default(),
+                choices: RefCell::default(),
+                window,
+            };
+            main.show_models();
+            self.connect_main(&main.window);
+            let weak = Rc::downgrade(self);
+            main.window.window().on_close_requested(move || {
+                crate::tips::hide();
+                if let Some(app) = weak.upgrade() {
+                    // Dropping the component gives its memory back. It cannot be dropped inside its own event.
+                    app.later(|app| drop(app.main.take()));
+                }
+                slint::CloseRequestResponse::HideWindow
+            });
+            main.window.show()?;
+            when_created(main.window.as_weak(), |_, h| {
+                win::make_light(h);
+                win::center(h, win::screens().first().copied());
+                win::to_front(h);
+            });
+            *self.main.borrow_mut() = Some(main);
+            Ok::<_, slint::PlatformError>(())
+        })();
+        self.check(result);
+        self.refresh_main();
+    }
+
+    /// Fills the open tab. The others are filled when they are opened.
+    pub fn refresh_main(self: &Rc<Self>) {
+        if let Some(main) = &*self.main.borrow() {
+            self.check(self.fill(main));
+        }
+    }
+
+    fn fill(&self, main: &Main) -> rusqlite::Result<()> {
+        let (db, today, place) = (&self.db, self.day.get(), &self.place);
+        let data = Data::get(&main.window);
+        data.set_tab(place.tab.get());
+        data.set_pinned(view::pin_key(settings::pinned_list(db)?));
+        let closed = settings::folded(db)?;
+        let closed = |heading: &str| closed.contains(&group(place.tab.get(), heading));
+        match place.tab.get() {
+            0 => {
+                let score = self.score.get();
+                data.set_date(view::long_date(today).into());
+                data.set_kept(score.kept as i32);
+                data.set_planned(score.planned as i32);
+                sync(&main.routines, view::fold(view::routine_rows(db, today)?, closed));
+                for (model, rows) in main.boxes.iter().zip(view::boxes(db, today)?) {
+                    sync(model, rows);
+                }
+            }
+            1 => {
+                let lists = view::list_rows(db, today)?;
+                let current = lists.iter().find(|l| l.key == place.list.get() && !l.title.is_empty());
+                let (key, title) = current.map_or((view::INBOX, "Inbox".into()), |l| (l.key, l.title.clone()));
+                place.list.set(key);
+                data.set_list(key);
+                data.set_list_title(title);
+                sync(&main.tasks, view::task_rows(db, key, today)?);
+                sync(&main.lists, view::fold(lists, closed));
+            }
+            2 => {
+                data.set_weekday(view::weekday(today));
+                sync(&main.books, view::book_rows(db, false)?);
+                sync(&main.finished, view::book_rows(db, true)?);
+                sync(&main.week, view::fold(view::week_lines(db, today)?, closed));
+            }
+            HOME => self.fill_home(main)?,
+            FOCUS => self.fill_focus(main)?,
+            NOTES => self.fill_notes(main)?,
+            _ => self.fill_goals(main, &data)?,
+        }
+        Ok(())
+    }
+
+    fn fill_goals(&self, main: &Main, data: &Data) -> rusqlite::Result<()> {
+        let (db, today) = (&self.db, self.day.get());
+        let year = self.place.year.get();
+        let picked = self.place.picked.get();
+        sync(&main.week_goals, view::week_goal_rows(db, today)?);
+        sync(&main.wishes, view::wish_rows(db)?);
+        data.set_year(year);
+        data.set_earlier(year > score::first_year(db)?.unwrap_or(today.year()));
+        // One year ahead, so January can be planned in December.
+        data.set_later(year <= today.year());
+        data.set_totals(view::totals_line(db, year)?.into());
+        data.set_day_line(match picked {
+            Some(day) => view::day_line(db, day)?.into(),
+            None => "Each square is a day. Darker means more of its plan was done. Click one to see it.".into(),
+        });
+        let mut rows = Vec::new();
+        for (i, model) in main.goals.iter().enumerate() {
+            let q = Quarter { year, q: i as u8 };
+            let goals = view::goal_rows(db, q, today)?;
+            let picture = if i == 0 {
+                Default::default()
+            } else {
+                let cells = view::quarter_cells(q, &score::days(db, q.first_day(), q.last_day())?, today);
+                let mut marked = vec![(today, [0x12, 0x28, 0x2a])];
+                marked.extend(picked.map(|day| (day, [0xb2, 0x73, 0x00])));
+                view::paint(q, &cells, &marked, main.window.window().scale_factor())
+            };
+            rows.push(QuarterRow {
+                number: i as i32,
+                title: q.label().into(),
+                picture,
+                current: q.first_day() <= today && today <= q.last_day(),
+                open: q.last_day() >= today,
+                goals: ModelRc::from(model.clone()),
+            });
+            sync(model, goals);
+        }
+        sync(&main.quarters, rows);
+        Ok(())
+    }
+
+    /// Shows one line at the bottom of the main window for a moment.
+    pub fn say(self: &Rc<Self>, text: &str) {
+        let show = |app: &App, text: &str| {
+            if let Some(main) = &*app.main.borrow() {
+                Data::get(&main.window).set_message(text.into());
+                Data::get(&main.window).set_undo(false);
+            }
+            app.deleted.take();
+        };
+        show(self, text);
+        let weak = Rc::downgrade(self);
+        self.message.start(slint::TimerMode::SingleShot, std::time::Duration::from_secs(5), move || {
+            if let Some(app) = weak.upgrade() {
+                show(&app, "");
+            }
+        });
+    }
+
+    /// Adds Undo to the line that `say` just showed.
+    pub fn offer_undo(&self, note: Note) {
+        self.deleted.replace(Some(note));
+        if let Some(main) = &*self.main.borrow() {
+            Data::get(&main.window).set_undo(true);
+        }
+    }
+
+    // ---- what a click does
+
+    fn connect_main(self: &Rc<Self>, window: &MainWindow) {
+        let act = Act::get(window);
+        macro_rules! on {
+            ($target:ident.$event:ident, |$app:ident $(, $arg:ident)*| $body:expr) => {
+                let weak = Rc::downgrade(self);
+                $target.$event(move |$($arg),*| if let Some($app) = weak.upgrade() { $body });
+            };
+        }
+        on!(act.on_tab, |app, tab| {
+            app.place.tab.set(tab);
+            app.check_day();
+            app.refresh_main();
+        });
+        on!(act.on_pin, |app, key| app.toggle_pin(key));
+        on!(act.on_open_list, |app, key| {
+            app.place.list.set(key);
+            app.refresh_main();
+        });
+        on!(act.on_fold, |app, heading| {
+            app.check(settings::toggle_fold(&app.db, &group(app.place.tab.get(), &heading)));
+            app.refresh_main();
+        });
+        on!(act.on_add_line, |app, text| app.add_line(&text));
+        on!(act.on_finish_task, |app, id, done| app.finish_task(id as i64, done));
+        on!(act.on_star, |app, id, star| app.star(id as i64, star));
+        on!(act.on_focus_task, |app, id| app.focus_task(id as i64));
+        on!(act.on_restore, |app, id| app.change(tasks::restore(&app.db, id as i64)));
+        act.on_carry(|id| {
+            let mut data = DataTransfer::default();
+            data.set_user_data(Rc::new(id as i64));
+            data
+        });
+        on!(act.on_drop_task, |app, data, quadrant| {
+            if let Some(id) = data.user_data().and_then(|id| id.downcast_ref::<i64>().copied()) {
+                app.change(tasks::set_quadrant(&app.db, id, quadrant as u8));
+            }
+        });
+        on!(act.on_show_month, |app, on| {
+            app.place.month.set(on);
+            app.refresh_main();
+        });
+        on!(act.on_play_pause, |app| app.play_pause());
+        on!(act.on_stop, |app| app.stop_focus());
+        on!(act.on_take_break, |app| app.take_break());
+        on!(act.on_set_stopwatch, |app, on| app.set_stopwatch(on));
+        on!(act.on_set_length, |app, text| app.type_length(&text));
+        on!(act.on_set_rest, |app, text| app.type_rest(&text));
+        on!(act.on_set_rest_auto, |app, auto| {
+            let rest = app.timer.borrow().rest();
+            app.set_rest(Rest { auto, ..rest });
+        });
+        on!(act.on_choose, |app, index| app.choose(index));
+        on!(act.on_assign, |app, session, index| app.assign(session as i64, index));
+        on!(act.on_open_subject, |app, key| {
+            app.place.subject.set(key as i64);
+            app.refresh_main();
+        });
+        on!(act.on_focus_subject, |app, key| app.focus_subject(key as i64));
+        on!(act.on_turn_week, |app, by| app.turn_week(by));
+        on!(act.on_add_note, |app| app.add_note());
+        let weak = Rc::downgrade(self);
+        act.on_note_typed(move |id, title, text, cursor| {
+            weak.upgrade().map_or(-1, |app| app.note_typed(id as i64, &title, &text, cursor))
+        });
+        let weak = Rc::downgrade(self);
+        act.on_note_joined(move |id, title, text| {
+            weak.upgrade().map_or(0, |app| app.note_joined(id as i64, &title, &text))
+        });
+        on!(act.on_note_copied, |app| app.say("Copied"));
+        on!(act.on_delete_note, |app, id| app.delete_note(id as i64));
+        on!(act.on_float_note, |app, id| app.float_note(id as i64));
+        on!(act.on_undo, |app| app.undo());
+        on!(act.on_tick_routine, |app, id, on| app.change(routines::set_tick(&app.db, id as i64, app.day.get(), on)));
+        on!(act.on_focus_routine, |app, id| app.focus_routine(id as i64));
+        on!(act.on_read_again, |app, id| app.change(reading::read_again(&app.db, id as i64, app.day.get())));
+        on!(act.on_finish_week_goal, |app, id, done| {
+            app.change(goals::set_week_done(&app.db, id as i64, done.then_some(app.day.get())))
+        });
+        on!(act.on_finish_goal, |app, id, done| {
+            app.change(goals::set_done(&app.db, id as i64, done.then_some(app.day.get())))
+        });
+        on!(act.on_move_goal, |app, id| {
+            app.change(goals::move_to_next(&app.db, id as i64))
+        });
+        on!(act.on_promote, |app, id| {
+            if let Some(q) = app.check(goals::promote_wish(&app.db, id as i64, app.day.get())) {
+                app.say(&format!("Added to {}", q.label()));
+            }
+            app.refresh();
+        });
+        on!(act.on_turn_year, |app, by| {
+            app.place.year.set(app.place.year.get() + by);
+            app.place.picked.set(None);
+            app.refresh_main();
+        });
+        on!(act.on_pick_day, |app, quarter, column, row| {
+            let q = Quarter { year: app.place.year.get(), q: quarter as u8 };
+            if let Some(day) = view::day_at(q, column, row).filter(|d| *d <= app.day.get()) {
+                app.place.picked.set(Some(day));
+                app.refresh_main();
+            }
+        });
+        on!(act.on_step_day, |app, by| {
+            let last = Quarter { year: app.place.year.get(), q: 4 }.last_day();
+            let from = app.place.picked.get().unwrap_or(app.day.get().min(last));
+            let to = from + chrono::TimeDelta::days(by as i64);
+            if to <= app.day.get() && to.year() == app.place.year.get() {
+                app.place.picked.set(Some(to));
+                app.refresh_main();
+            }
+        });
+        on!(act.on_add, |app, kind, preset| app.open_form(kind, 0, preset));
+        on!(act.on_edit, |app, kind, id| app.open_form(kind, id as i64, 0));
+
+        let form = Form::get(window);
+        on!(form.on_cancel, |app| app.close_form());
+        on!(form.on_save, |app| app.save_form());
+        on!(form.on_delete, |app| app.delete_form());
+        on!(form.on_due_in, |app, after| app.set_due(Some(app.day.get() + Days::new(after as u64))));
+        let weak = Rc::downgrade(self);
+        form.on_date_text(move |date| match weak.upgrade() {
+            Some(app) => view::day_text(view::from_date(date), app.day.get()).into(),
+            None => "".into(),
+        });
+        form.on_month_text(|date| view::from_date(date).format("%B %Y").to_string().into());
+        form.on_blanks_before(|date| view::weekday(view::from_date(Date { day: 1, ..date })));
+        form.on_days_in(|date| view::from_date(date).num_days_in_month() as i32);
+        form.on_moved(|date, months, days| view::to_date(view::moved(view::from_date(date), months, days)));
+    }
+
+    /// Reports a failed change, then shows the new state.
+    pub fn change(self: &Rc<Self>, result: rusqlite::Result<()>) {
+        self.check(result);
+        self.refresh();
+    }
+
+    fn add_line(self: &Rc<Self>, text: &str) {
+        let Some(title) = clean_title(text) else { return };
+        let list = self.place.list.get();
+        let due = (list == view::NEXT7).then_some(self.day.get());
+        let list_id = (list > 0).then_some(list as i64);
+        let task = TaskInput { title, quadrant: 4, list_id, due, goal_id: None };
+        self.change(tasks::add(&self.db, &task).map(|_| ()));
+    }
+
+    pub fn finish_task(self: &Rc<Self>, id: i64, done: bool) {
+        self.change(tasks::set_done(&self.db, id, done.then_some(self.day.get())));
+    }
+
+    fn star(self: &Rc<Self>, id: i64, on: bool) {
+        if self.check(tasks::set_star(&self.db, id, on, self.day.get())) == Some(false) {
+            self.say("You already have 3 for today. Unstar one first.");
+        }
+        self.refresh();
+    }
+
+    pub fn focus_task(self: &Rc<Self>, id: i64) {
+        if let Some(Some(t)) = self.check(tasks::get(&self.db, id)) {
+            self.focus_on(view::task_target(&t));
+        }
+    }
+
+    pub fn focus_routine(self: &Rc<Self>, id: i64) {
+        if let Some(r) = self.check(routines::get(&self.db, id)) {
+            self.focus_on(view::routine_target(&r));
+        }
+    }
+
+    /// Pressing play on what is already running must not start it from the beginning.
+    pub fn focus_on(self: &Rc<Self>, target: Target) {
+        let (phase, same) = {
+            let timer = self.timer.borrow();
+            (timer.phase(), timer.target().is_some_and(|t| t.same_as(&target)))
+        };
+        match phase {
+            Phase::Running if same => {}
+            Phase::Paused if same => self.play_pause(),
+            _ => self.start_focus(target),
+        }
+        if !self.timer_shown() {
+            self.show_timer(true);
+        }
+    }
+
+    // ---- the form
+
+    fn set_due(&self, due: Option<Day>) {
+        if let Some(main) = &*self.main.borrow() {
+            self.set_due_in(&Form::get(&main.window), due);
+        }
+    }
+
+    fn close_form(self: &Rc<Self>) {
+        if let Some(main) = &*self.main.borrow() {
+            main.window.invoke_close_form();
+        }
+        self.refresh();
+    }
+
+    /// `id` is 0 for something new. `preset` is what the button that was pressed belongs to.
+    pub fn open_form(self: &Rc<Self>, kind: FormKind, id: i64, preset: i32) {
+        if let Some(main) = &*self.main.borrow()
+            && self.check(self.fill_form(main, kind, id, preset)).is_some()
+        {
+            main.window.invoke_open_form();
+        }
+    }
+
+    fn fill_form(&self, main: &Main, kind: FormKind, id: i64, preset: i32) -> rusqlite::Result<()> {
+        let db = &self.db;
+        let form = Form::get(&main.window);
+        let own: Vec<(i64, String)> = tasks::lists(db)?;
+        let (noun, verb) = match kind {
+            FormKind::Task => ("task", "Add task"),
+            FormKind::Routine => ("routine", "Add routine"),
+            FormKind::Book => ("book", "Add book"),
+            FormKind::Goal => ("goal", "Add goal"),
+            FormKind::WeekGoal => ("goal for this week", "Add goal"),
+            FormKind::Wish => ("wish", "Add wish"),
+            // On the Focus page a list is called what it is there.
+            FormKind::List if self.place.tab.get() == FOCUS => ("subject", "Add subject"),
+            FormKind::List => ("list", "Add list"),
+            FormKind::LogPages => ("", "Log pages"),
+        };
+        form.set_kind(kind);
+        form.set_id(id as i32);
+        form.set_error("".into());
+        form.set_name("".into());
+        form.set_amount("".into());
+        form.set_heading(format!("{} {noun}", if id == 0 { "Add" } else { "Edit" }).into());
+        form.set_save_text(if id == 0 { verb.into() } else { "Save".into() });
+
+        let mut choices = Choices::default();
+        match kind {
+            FormKind::Task => {
+                let list = self.place.list.get();
+                let on_tasks = self.place.tab.get() == 1;
+                let old = if id == 0 { None } else { tasks::get(db, id)? };
+                let t = old.unwrap_or(Task {
+                    id: 0,
+                    title: String::new(),
+                    quadrant: if preset == 0 { 4 } else { preset as u8 },
+                    list_id: (on_tasks && list > 0).then_some(list as i64),
+                    due: (on_tasks && list == view::NEXT7).then_some(self.day.get()),
+                    goal_id: None,
+                    star: false,
+                    done_day: None,
+                    deleted_day: None,
+                });
+                form.set_name((&t.title).into());
+                form.set_priority(t.quadrant as i32 - 1);
+                form.set_lists(texts(["Inbox"].into_iter().chain(own.iter().map(|l| l.1.as_str()))));
+                choices.lists = [None].into_iter().chain(own.iter().map(|l| Some(l.0))).collect();
+                form.set_list(position(&choices.lists, t.list_id));
+                let mut open = goals::open_goals(db)?;
+                // A finished goal stays in the list of the task that belongs to it.
+                if let Some(goal) = t.goal_id
+                    && open.iter().all(|g| g.id != goal)
+                {
+                    open.push(goals::get(db, goal)?);
+                }
+                form.set_goals(texts(["None"].into_iter().chain(open.iter().map(|g| g.title.as_str()))));
+                choices.goals = [None].into_iter().chain(open.iter().map(|g| Some(g.id))).collect();
+                form.set_goal(position(&choices.goals, t.goal_id));
+                self.set_due_in(&form, t.due);
+            }
+            FormKind::Routine => {
+                let r = if id == 0 {
+                    let (part, kind) = (Part::Morning, Kind::Tick);
+                    Routine { id, title: String::new(), part, kind, weekdays: routines::EVERY_DAY, stopped: false }
+                } else {
+                    routines::get(db, id)?
+                };
+                form.set_name((&r.title).into());
+                form.set_part(r.part as i32);
+                form.set_days(ModelRc::new(VecModel::from_iter((0..7).map(|i| r.weekdays >> i & 1 == 1))));
+                let (measure, amount, list_id, book_id) = match r.kind {
+                    Kind::Tick => (0, None, None, None),
+                    Kind::Minutes { target, list_id } => (1, Some(target), list_id, None),
+                    Kind::Pages { target, book_id } => (2, Some(target), None, book_id),
+                };
+                form.set_measure(measure);
+                form.set_amount(amount.map(|n| n.to_string()).unwrap_or_default().into());
+                form.set_lists(texts(["No list"].into_iter().chain(own.iter().map(|l| l.1.as_str()))));
+                choices.lists = [None].into_iter().chain(own.iter().map(|l| Some(l.0))).collect();
+                form.set_list(position(&choices.lists, list_id));
+                let mut books = reading::books(db, false)?;
+                books.extend(reading::books(db, true)?.into_iter().filter(|b| Some(b.id) == book_id));
+                form.set_books(texts(books.iter().map(|b| b.title.as_str())));
+                choices.books = books.iter().map(|b| Some(b.id)).collect();
+                form.set_book(position(&choices.books, book_id));
+            }
+            FormKind::Book => {
+                form.set_total("".into());
+                form.set_page("0".into());
+                form.set_per_day("".into());
+                if let Some(b) = self.find_book(id)? {
+                    form.set_name(b.title.into());
+                    form.set_total(b.total.to_string().into());
+                    form.set_page(b.page.to_string().into());
+                }
+            }
+            FormKind::Goal => {
+                let old = if id == 0 { None } else { Some(goals::get(db, id)?) };
+                let book_id = old.as_ref().and_then(|g| g.book_id);
+                form.set_name(old.map(|g| g.title).unwrap_or_default().into());
+                let mut books = reading::books(db, false)?;
+                books.extend(reading::books(db, true)?.into_iter().filter(|b| Some(b.id) == book_id));
+                let names: Vec<String> = books.iter().map(|b| format!("Pages of {}", b.title)).collect();
+                form.set_books(texts(["Tasks linked to it"].into_iter().chain(names.iter().map(String::as_str))));
+                choices.books = [None].into_iter().chain(books.iter().map(|b| Some(b.id))).collect();
+                form.set_book(position(&choices.books, book_id));
+                let year = self.place.year.get();
+                let quarters = (0..=4).map(|q| Quarter { year, q });
+                choices.quarters = quarters.filter(|q| q.last_day() >= self.day.get()).collect();
+                let labels: Vec<String> = choices.quarters.iter().map(|q| q.label()).collect();
+                form.set_quarters(texts(labels.iter().map(String::as_str)));
+                form.set_quarter(choices.quarters.iter().position(|q| q.q as i32 == preset).unwrap_or(0) as i32);
+            }
+            FormKind::WeekGoal => {
+                let old = goals::week_goals(db, self.day.get())?.into_iter().find(|g| g.id == id);
+                form.set_name(old.map(|g| g.title).unwrap_or_default().into());
+            }
+            FormKind::Wish => {
+                let old = goals::wishes(db)?.into_iter().find(|w| w.0 == id);
+                form.set_name(old.map(|w| w.1).unwrap_or_default().into());
+            }
+            FormKind::List => {
+                form.set_name(own.into_iter().find(|l| l.0 == id).map(|l| l.1).unwrap_or_default().into());
+            }
+            FormKind::LogPages => {
+                let title = self.find_book(preset as i64)?.map(|b| b.title).unwrap_or_default();
+                form.set_heading(format!("Pages read in {title}").into());
+                choices.books = vec![Some(preset as i64)];
+            }
+        }
+        *main.choices.borrow_mut() = choices;
+        Ok(())
+    }
+
+    fn set_due_in(&self, form: &Form, due: Option<Day>) {
+        form.set_has_due(due.is_some());
+        form.set_due(view::to_date(due.unwrap_or(self.day.get())));
+    }
+
+    fn find_book(&self, id: i64) -> rusqlite::Result<Option<reading::Book>> {
+        let mut all = reading::books(&self.db, false)?;
+        all.extend(reading::books(&self.db, true)?);
+        Ok(all.into_iter().find(|b| b.id == id))
+    }
+
+    fn save_form(self: &Rc<Self>) {
+        let answer = {
+            let main = self.main.borrow();
+            let Some(main) = &*main else { return };
+            match self.save_answers(main) {
+                Ok(message) => Ok(message),
+                Err(Refusal::Say(why)) => {
+                    Form::get(&main.window).set_error(why.into());
+                    return;
+                }
+                Err(Refusal::Failed(e)) => Err(e),
+            }
+        };
+        if let Some(message) = self.check(answer) {
+            self.close_form();
+            self.say(&message);
+        }
+    }
+
+    /// Saves what the form holds. Returns the line to show.
+    fn save_answers(&self, main: &Main) -> Result<String, Refusal> {
+        let (db, today) = (&self.db, self.day.get());
+        let form = Form::get(&main.window);
+        let choices = main.choices.borrow();
+        let chosen = |ids: &[Option<i64>], i: i32| ids.get(i as usize).copied().flatten();
+        let id = form.get_id() as i64;
+        let kind = form.get_kind();
+        let say = |why: &'static str| Err(Refusal::Say(why));
+
+        if kind == FormKind::LogPages {
+            let Some(pages) = number(&form.get_amount()).filter(|n| *n > 0) else {
+                return say("Enter how many pages you read.");
+            };
+            let Some(book) = chosen(&choices.books, 0) else { return say("This book no longer exists.") };
+            let title = self.find_book(book)?.map(|b| b.title).unwrap_or_default();
+            let logged = reading::log_pages(db, book, pages, today)?;
+            return Ok(match logged {
+                Logged { finished: true, .. } => format!("Finished {title}"),
+                Logged { added: 0, .. } => format!("{title} is already finished"),
+                Logged { added, .. } => format!("Logged {added} pages of {title}"),
+            });
+        }
+
+        let Some(title) = clean_title(&form.get_name()) else { return say("Write a name first.") };
+        let message = if id == 0 { format!("Added {title}") } else { "Saved".into() };
+        match kind {
+            FormKind::Task => {
+                let task = TaskInput {
+                    title,
+                    quadrant: form.get_priority() as u8 + 1,
+                    list_id: chosen(&choices.lists, form.get_list()),
+                    due: form.get_has_due().then(|| view::from_date(form.get_due())),
+                    goal_id: chosen(&choices.goals, form.get_goal()),
+                };
+                if id == 0 { tasks::add(db, &task).map(|_| ())? } else { tasks::update(db, id, &task)? }
+            }
+            FormKind::Routine => {
+                let weekdays = form.get_days().iter().enumerate().fold(0, |bits, (i, on)| bits | (on as u8) << i);
+                if weekdays == 0 {
+                    return say("Pick at least one day.");
+                }
+                let target = number(&form.get_amount()).filter(|n| *n > 0);
+                let kind = match (form.get_measure(), target) {
+                    (0, _) => Kind::Tick,
+                    (_, None) => return say("Enter how much each day."),
+                    (1, Some(target)) => Kind::Minutes { target, list_id: chosen(&choices.lists, form.get_list()) },
+                    (_, Some(target)) => match chosen(&choices.books, form.get_book()) {
+                        None => return say("Add the book first, in Routines under Books."),
+                        book_id => Kind::Pages { target, book_id },
+                    },
+                };
+                let part = [Part::Morning, Part::Day, Part::Evening][form.get_part() as usize];
+                let r = Routine { id, title, part, kind, weekdays, stopped: false };
+                if id == 0 { routines::add(db, &r, today).map(|_| ())? } else { routines::update(db, &r, today)? }
+            }
+            FormKind::Book => {
+                let Some(total) = number(&form.get_total()).filter(|n| *n > 0) else {
+                    return say("Enter how many pages the book has.");
+                };
+                let page = form.get_page();
+                let Some(page) = (if page.trim().is_empty() { Some(0) } else { number(&page) }) else {
+                    return say("Enter the page you are on as a number.");
+                };
+                if page > total || (id == 0 && page == total) {
+                    return say("Your page must be lower than the total.");
+                }
+                let per_day = form.get_per_day();
+                let per_day = match number(&per_day) {
+                    None if !per_day.trim().is_empty() => return say("Enter the pages per day as a number."),
+                    n => n,
+                };
+                if id == 0 {
+                    reading::add_book(db, &NewBook { title, total, page, per_day }, today)?;
+                } else if reading::change_book(db, id, &title, total, page, today)?.finished {
+                    return Ok(format!("Finished {title}"));
+                }
+            }
+            FormKind::Goal => {
+                let book = chosen(&choices.books, form.get_book());
+                if id != 0 {
+                    goals::update(db, id, &title, book)?;
+                } else {
+                    let Some(q) = choices.quarters.get(form.get_quarter() as usize) else {
+                        return say("This year is over.");
+                    };
+                    goals::add(db, &title, *q, book)?;
+                }
+            }
+            FormKind::WeekGoal if id != 0 => goals::rename_week(db, id, &title)?,
+            FormKind::WeekGoal => goals::add_week(db, &title).map(|_| ())?,
+            FormKind::Wish if id != 0 => goals::rename_wish(db, id, &title)?,
+            FormKind::Wish => goals::add_wish(db, &title).map(|_| ())?,
+            FormKind::List if id != 0 => tasks::rename_list(db, id, &title)?,
+            FormKind::List => self.place.list.set(tasks::add_list(db, &title)? as i32),
+            FormKind::LogPages => {}
+        }
+        Ok(message)
+    }
+
+    fn delete_form(self: &Rc<Self>) {
+        let (kind, id) = {
+            let main = self.main.borrow();
+            let Some(main) = &*main else { return };
+            let form = Form::get(&main.window);
+            (form.get_kind(), form.get_id() as i64)
+        };
+        let (db, today) = (&self.db, self.day.get());
+        let result = match kind {
+            FormKind::Task => tasks::delete(db, id, today),
+            FormKind::Routine => routines::delete(db, id),
+            FormKind::Book => reading::delete_book(db, id, today),
+            FormKind::Goal => goals::delete(db, id),
+            FormKind::WeekGoal => goals::delete_week(db, id),
+            FormKind::Wish => goals::delete_wish(db, id),
+            FormKind::List => tasks::delete_list(db, id),
+            FormKind::LogPages => Ok(()),
+        };
+        if self.check(result).is_some() {
+            self.close_form();
+            self.say(match kind {
+                FormKind::Task => "Moved to Trash",
+                FormKind::List => "Deleted. Its tasks are in Inbox, and its hours still count in All focus.",
+                _ => "Deleted",
+            });
+        }
+    }
+}
+
+/// Why the form was not saved.
+enum Refusal {
+    Say(&'static str),
+    Failed(rusqlite::Error),
+}
+
+impl From<rusqlite::Error> for Refusal {
+    fn from(e: rusqlite::Error) -> Self {
+        Refusal::Failed(e)
+    }
+}
+
+impl Main {
+    fn show_models(&self) {
+        let data = Data::get(&self.window);
+        data.set_routines(self.routines.clone().into());
+        let boxes = self.boxes.iter().map(|b| ModelRc::from(b.clone()));
+        data.set_boxes(ModelRc::new(VecModel::from_iter(boxes)));
+        data.set_lists(self.lists.clone().into());
+        data.set_tasks(self.tasks.clone().into());
+        data.set_books(self.books.clone().into());
+        data.set_finished(self.finished.clone().into());
+        data.set_week(self.week.clone().into());
+        data.set_week_goals(self.week_goals.clone().into());
+        data.set_wishes(self.wishes.clone().into());
+        data.set_quarters(self.quarters.clone().into());
+        data.set_plan(self.plan.clone().into());
+        data.set_focus_on(self.focus_on.clone().into());
+        data.set_sessions(self.sessions.clone().into());
+        data.set_subjects(self.subjects.clone().into());
+        data.set_notes(self.notes.clone().into());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn goals_move_on_to_the_new_year() {
+        let day = |y, m, d| Day::from_ymd_opt(y, m, d).unwrap();
+        let place = Place::new(day(2026, 12, 31));
+        place.new_day(day(2026, 12, 31), day(2027, 1, 1));
+        assert_eq!(place.year.get(), 2027);
+        place.year.set(2025);
+        place.new_day(day(2027, 12, 31), day(2028, 1, 1));
+        assert_eq!(place.year.get(), 2025, "a year the user turned to stays");
+    }
+}

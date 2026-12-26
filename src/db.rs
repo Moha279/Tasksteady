@@ -1,0 +1,316 @@
+use rusqlite::{Connection, ErrorCode, Result};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+pub type Day = chrono::NaiveDate;
+
+const COPIES: usize = 7;
+
+// AUTOINCREMENT: settings and the running timer remember lists and routines by id, so ids are not used twice.
+const TABLES: &str = "
+CREATE TABLE list(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL);
+CREATE TABLE book(id INTEGER PRIMARY KEY, title TEXT NOT NULL, total INTEGER NOT NULL, page INTEGER NOT NULL, finished_day TEXT);
+CREATE TABLE book_day(book_id INTEGER NOT NULL REFERENCES book ON DELETE CASCADE, day TEXT NOT NULL, pages INTEGER NOT NULL, PRIMARY KEY(book_id, day));
+CREATE TABLE book_finish(title TEXT NOT NULL, day TEXT NOT NULL);
+CREATE TABLE goal(id INTEGER PRIMARY KEY, title TEXT NOT NULL, year INTEGER NOT NULL, quarter INTEGER NOT NULL, book_id INTEGER REFERENCES book ON DELETE SET NULL, done_day TEXT);
+CREATE TABLE week_goal(id INTEGER PRIMARY KEY, title TEXT NOT NULL, done_day TEXT);
+CREATE TABLE wish(id INTEGER PRIMARY KEY, title TEXT NOT NULL);
+CREATE TABLE task(id INTEGER PRIMARY KEY, title TEXT NOT NULL, quadrant INTEGER NOT NULL CHECK(quadrant BETWEEN 1 AND 4), list_id INTEGER REFERENCES list ON DELETE SET NULL, due TEXT, goal_id INTEGER REFERENCES goal ON DELETE SET NULL, star INTEGER NOT NULL DEFAULT 0, done_day TEXT, deleted_day TEXT);
+CREATE TABLE routine(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, part TEXT NOT NULL CHECK(part IN('morning','day','evening')), kind TEXT NOT NULL CHECK(kind IN('tick','minutes','pages')), target INTEGER NOT NULL DEFAULT 1, weekdays INTEGER NOT NULL, list_id INTEGER REFERENCES list ON DELETE SET NULL, book_id INTEGER REFERENCES book ON DELETE SET NULL, stopped INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE routine_day(routine_id INTEGER NOT NULL REFERENCES routine ON DELETE CASCADE, day TEXT NOT NULL, amount INTEGER NOT NULL DEFAULT 0, target INTEGER NOT NULL, PRIMARY KEY(routine_id, day));
+CREATE TABLE session(id INTEGER PRIMARY KEY, day TEXT NOT NULL, title TEXT NOT NULL, task_id INTEGER REFERENCES task ON DELETE SET NULL, routine_id INTEGER REFERENCES routine ON DELETE SET NULL, list_id INTEGER REFERENCES list ON DELETE SET NULL, started INTEGER NOT NULL, ended INTEGER NOT NULL, seconds INTEGER NOT NULL);
+CREATE TABLE day(day TEXT PRIMARY KEY, kept INTEGER NOT NULL, planned INTEGER NOT NULL, ended INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE setting(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+PRAGMA user_version = 1;";
+
+/// Notes, and the subject of the sessions that were started on a routine.
+const STEP_2: &str = "
+CREATE TABLE note(id INTEGER PRIMARY KEY, text TEXT NOT NULL, changed INTEGER NOT NULL);
+UPDATE session SET list_id = (SELECT list_id FROM routine WHERE id = routine_id) WHERE list_id IS NULL AND routine_id IS NOT NULL;
+PRAGMA user_version = 2;";
+
+pub struct Db {
+    pub conn: Connection,
+}
+
+#[derive(Debug)]
+pub enum OpenError {
+    Unreadable { newest_copy: Option<PathBuf>, detail: String },
+    Io(std::io::Error),
+}
+
+/// An error for input that the screen should have caught.
+pub(crate) fn refused(why: &str) -> rusqlite::Error {
+    rusqlite::Error::ToSqlConversionFailure(why.into())
+}
+
+pub fn default_path() -> PathBuf {
+    if let Some(path) = std::env::var_os("TASKSTEADY_DB") {
+        return path.into();
+    }
+    PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Tasksteady").join("tasksteady.db")
+}
+
+pub fn open(path: &Path, today: Day) -> Result<Db, OpenError> {
+    let folder = path.parent().unwrap_or(Path::new("."));
+    fs::create_dir_all(folder).map_err(OpenError::Io)?;
+    let damaged = |detail: String| OpenError::Unreadable { newest_copy: copies(path).pop(), detail };
+    let failed = |e: rusqlite::Error| match e.sqlite_error_code() {
+        Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt) => damaged(e.to_string()),
+        _ => OpenError::Io(std::io::Error::other(e)),
+    };
+
+    // SQLite would silently start a new, empty database here, and in a week the good copies would be gone.
+    let empty = fs::metadata(path).map_or(true, |file| file.len() == 0);
+    if empty && !copies(path).is_empty() {
+        return Err(damaged("the file is missing or empty".into()));
+    }
+    let conn = Connection::open(path).map_err(failed)?;
+    // Checked before anything is written, so a damaged file stays exactly as it was found.
+    let check: String = conn.query_row("PRAGMA quick_check(1)", [], |r| r.get(0)).map_err(failed)?;
+    if check != "ok" {
+        return Err(damaged(check));
+    }
+    let db = prepare(conn).map_err(failed)?;
+    // A failed copy (full disk) must not keep the user out of their data.
+    if let Err(e) = daily_copy(&db, path, today) {
+        eprintln!("daily copy failed: {e}");
+    }
+    Ok(db)
+}
+
+pub fn open_memory() -> Db {
+    Connection::open_in_memory().and_then(prepare).expect("in-memory database")
+}
+
+fn prepare(conn: Connection) -> Result<Db> {
+    conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;")?;
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    match version {
+        0 => conn.execute_batch(&format!("BEGIN; {TABLES} {STEP_2} COMMIT;"))?,
+        1 => conn.execute_batch(&format!("BEGIN; {STEP_2} COMMIT;"))?,
+        2 => {}
+        _ => return Err(refused("It was made by a newer version of Tasksteady.")),
+    }
+    Ok(Db { conn })
+}
+
+/// Copies the database to `backups` once per day and keeps the newest seven copies.
+pub fn daily_copy(db: &Db, path: &Path, today: Day) -> std::io::Result<()> {
+    let folder = path.parent().unwrap_or(Path::new("."));
+    let backups = folder.join("backups");
+    let copy = backups.join(format!("{}-{today}.db", name_of(path)));
+    if copy.exists() {
+        return Ok(());
+    }
+    fs::create_dir_all(&backups)?;
+    let unfinished = backups.join("unfinished.tmp");
+    if unfinished.exists() {
+        fs::remove_file(&unfinished)?;
+    }
+    db.conn.execute("VACUUM INTO ?1", [unfinished.to_string_lossy()]).map_err(std::io::Error::other)?;
+    fs::rename(&unfinished, &copy)?;
+    let all = copies(path);
+    for old in &all[..all.len().saturating_sub(COPIES)] {
+        fs::remove_file(old)?;
+    }
+    Ok(())
+}
+
+/// Copies carry the name of their data file, because a folder can hold several.
+fn name_of(path: &Path) -> String {
+    path.file_stem().unwrap_or_default().to_string_lossy().into_owned()
+}
+
+/// Daily copies of this data file, oldest first.
+fn copies(path: &Path) -> Vec<PathBuf> {
+    let folder = path.parent().unwrap_or(Path::new("."));
+    let start = format!("{}-", name_of(path));
+    let mut found: Vec<PathBuf> = fs::read_dir(folder.join("backups"))
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|p| {
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            let date = name.strip_prefix(&start).and_then(|n| n.strip_suffix(".db"));
+            date.is_some_and(|d| d.parse::<Day>().is_ok())
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// Puts `copy` in place of `path`. The damaged file is kept beside it as `tasksteady-damaged-<n>.db`.
+pub fn restore(path: &Path, copy: &Path) -> std::io::Result<()> {
+    let folder = path.parent().unwrap_or(Path::new("."));
+    let incoming = folder.join("tasksteady-restoring.tmp");
+    fs::copy(copy, &incoming)?;
+    let kept = (1..).map(|n| folder.join(format!("tasksteady-damaged-{n}.db"))).find(|p| !p.exists()).unwrap();
+    // The -wal and -shm files belong to the damaged database and would spoil the restored one.
+    for suffix in ["-wal", "-shm", ""] {
+        let from = with_suffix(path, suffix);
+        if from.exists() {
+            fs::rename(from, with_suffix(&kept, suffix))?;
+        }
+    }
+    fs::rename(incoming, path)
+}
+
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    name.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    fn folder() -> PathBuf {
+        static N: AtomicU32 = AtomicU32::new(0);
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("tasksteady-test-{}-{n}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn day(d: u32) -> Day {
+        Day::from_ymd_opt(2027, 2, d).unwrap()
+    }
+
+    fn copies(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir.join("backups"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn add_wish(db: &Db, title: &str) {
+        db.conn.execute("INSERT INTO wish(title) VALUES(?1)", [title]).unwrap();
+    }
+
+    #[test]
+    fn open_creates_tables() {
+        let path = folder().join("tasksteady.db");
+        add_wish(&open(&path, day(11)).unwrap(), "See the northern lights");
+        let db = open(&path, day(11)).unwrap();
+        let version: i64 = db.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        let wish: String = db.conn.query_row("SELECT title FROM wish", [], |r| r.get(0)).unwrap();
+        assert_eq!((version, wish.as_str()), (2, "See the northern lights"));
+    }
+
+    #[test]
+    fn an_old_database_moves_to_version_2() {
+        let path = folder().join("tasksteady.db");
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(&format!("{TABLES} PRAGMA user_version = 1;")).unwrap();
+        old.execute_batch(
+            "INSERT INTO list(name) VALUES('Math');
+             INSERT INTO routine(title, part, kind, target, weekdays, list_id) VALUES('Study', 'day', 'minutes', 60, 127, 1);
+             INSERT INTO session(day, title, routine_id, started, ended, seconds) VALUES('2027-02-10', 'Study', 1, 0, 0, 1500);
+             INSERT INTO session(day, title, started, ended, seconds) VALUES('2027-02-10', 'Focus', 0, 0, 600);",
+        )
+        .unwrap();
+        drop(old);
+        for _ in 0..2 {
+            let db = open(&path, day(11)).unwrap();
+            let lists: Vec<Option<i64>> = db
+                .conn
+                .prepare("SELECT list_id FROM session ORDER BY id")
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<_>>()
+                .unwrap();
+            assert_eq!(lists, [Some(1), None], "sessions of a routine count for its list");
+            let notes: i64 = db.conn.query_row("SELECT COUNT(*) FROM note", [], |r| r.get(0)).unwrap();
+            assert_eq!(notes, 0);
+        }
+    }
+
+    #[test]
+    fn a_newer_database_is_not_touched() {
+        let path = folder().join("tasksteady.db");
+        drop(open(&path, day(11)).unwrap());
+        Connection::open(&path).unwrap().execute_batch("PRAGMA user_version = 9;").unwrap();
+        assert!(matches!(open(&path, day(11)), Err(OpenError::Io(_))));
+    }
+
+    #[test]
+    fn makes_one_copy_per_day() {
+        let dir = folder();
+        let path = dir.join("tasksteady.db");
+        open(&path, day(11)).unwrap();
+        open(&path, day(11)).unwrap();
+        assert_eq!(copies(&dir), ["tasksteady-2027-02-11.db"]);
+    }
+
+    #[test]
+    fn keeps_seven_copies() {
+        let dir = folder();
+        for d in 1..=9 {
+            open(&dir.join("tasksteady.db"), day(d)).unwrap();
+        }
+        let kept = copies(&dir);
+        assert_eq!(kept.len(), 7);
+        assert_eq!((kept[0].as_str(), kept[6].as_str()), ("tasksteady-2027-02-03.db", "tasksteady-2027-02-09.db"));
+    }
+
+    #[test]
+    fn damaged_file_is_reported_and_untouched() {
+        let dir = folder();
+        let path = dir.join("tasksteady.db");
+        open(&path, day(10)).unwrap();
+        open(&path, day(11)).unwrap();
+        fs::write(&path, b"not a database").unwrap();
+        match open(&path, day(12)) {
+            Err(OpenError::Unreadable { newest_copy, .. }) => {
+                assert_eq!(newest_copy, Some(dir.join("backups/tasksteady-2027-02-11.db")))
+            }
+            _ => panic!("a damaged file must be reported"),
+        }
+        assert_eq!(fs::read(&path).unwrap(), b"not a database");
+    }
+
+    #[test]
+    fn missing_or_empty_file_with_copies_is_reported() {
+        let dir = folder();
+        let path = dir.join("tasksteady.db");
+        drop(open(&path, day(10)).unwrap());
+        fs::write(&path, b"").unwrap();
+        assert!(matches!(open(&path, day(11)), Err(OpenError::Unreadable { newest_copy: Some(_), .. })));
+        fs::remove_file(&path).unwrap();
+        assert!(matches!(open(&path, day(11)), Err(OpenError::Unreadable { newest_copy: Some(_), .. })));
+        assert!(!path.exists(), "nothing is created before the user decides");
+        restore(&path, &dir.join("backups/tasksteady-2027-02-10.db")).unwrap();
+        open(&path, day(11)).unwrap();
+    }
+
+    #[test]
+    fn copies_belong_to_their_own_file() {
+        let dir = folder();
+        drop(open(&dir.join("tasksteady.db"), day(10)).unwrap());
+        let other = dir.join("try.db");
+        drop(open(&other, day(10)).unwrap());
+        assert_eq!(copies(&dir), ["tasksteady-2027-02-10.db", "try-2027-02-10.db"]);
+    }
+
+    #[test]
+    fn restore_keeps_damaged_file() {
+        let dir = folder();
+        let path = dir.join("tasksteady.db");
+        add_wish(&open(&path, day(10)).unwrap(), "See the northern lights");
+        open(&path, day(11)).unwrap();
+        fs::write(&path, b"not a database").unwrap();
+        fs::write(dir.join("tasksteady.db-wal"), b"left over").unwrap();
+        restore(&path, &dir.join("backups/tasksteady-2027-02-11.db")).unwrap();
+        let wish: String =
+            open(&path, day(12)).unwrap().conn.query_row("SELECT title FROM wish", [], |r| r.get(0)).unwrap();
+        assert_eq!(wish, "See the northern lights");
+        assert_eq!(fs::read(dir.join("tasksteady-damaged-1.db")).unwrap(), b"not a database");
+    }
+}

@@ -1,0 +1,265 @@
+use crate::day::{Quarter, week_start};
+use crate::db::{Day, Db};
+use rusqlite::{OptionalExtension, Result, Row, params};
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Goal {
+    pub id: i64,
+    pub title: String,
+    pub quarter: Quarter,
+    pub book_id: Option<i64>,
+    pub done_day: Option<Day>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct WeekGoal {
+    pub id: i64,
+    pub title: String,
+    pub done_day: Option<Day>,
+}
+
+const COLUMNS: &str = "SELECT id, title, year, quarter, book_id, done_day FROM goal";
+
+fn read(r: &Row) -> Result<Goal> {
+    let quarter = Quarter { year: r.get(2)?, q: r.get(3)? };
+    Ok(Goal { id: r.get(0)?, title: r.get(1)?, quarter, book_id: r.get(4)?, done_day: r.get(5)? })
+}
+
+pub fn add(db: &Db, title: &str, q: Quarter, book_id: Option<i64>) -> Result<i64> {
+    db.conn.execute(
+        "INSERT INTO goal(title, year, quarter, book_id) VALUES(?1, ?2, ?3, ?4)",
+        params![title, q.year, q.q, book_id],
+    )?;
+    Ok(db.conn.last_insert_rowid())
+}
+
+pub fn update(db: &Db, id: i64, title: &str, book_id: Option<i64>) -> Result<()> {
+    db.conn.execute("UPDATE goal SET title = ?2, book_id = ?3 WHERE id = ?1", params![id, title, book_id])?;
+    Ok(())
+}
+
+pub fn delete(db: &Db, id: i64) -> Result<()> {
+    db.conn.execute("DELETE FROM goal WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+pub fn set_done(db: &Db, id: i64, day: Option<Day>) -> Result<()> {
+    db.conn.execute("UPDATE goal SET done_day = ?2 WHERE id = ?1", params![id, day])?;
+    Ok(())
+}
+
+pub fn get(db: &Db, id: i64) -> Result<Goal> {
+    db.conn.query_row(&format!("{COLUMNS} WHERE id = ?1"), [id], read)
+}
+
+pub fn in_quarter(db: &Db, q: Quarter) -> Result<Vec<Goal>> {
+    let mut query = db.conn.prepare_cached(&format!("{COLUMNS} WHERE year = ?1 AND quarter = ?2 ORDER BY id"))?;
+    query.query_map(params![q.year, q.q], read)?.collect()
+}
+
+pub fn open_goals(db: &Db) -> Result<Vec<Goal>> {
+    let mut query = db.conn.prepare_cached(&format!("{COLUMNS} WHERE done_day IS NULL ORDER BY year, quarter, id"))?;
+    query.query_map([], read)?.collect()
+}
+
+/// Pages for a goal tied to a book, otherwise finished linked tasks. None means a plain checkbox.
+pub fn progress(db: &Db, g: &Goal) -> Result<Option<(u32, u32)>> {
+    if let Some(book) = g.book_id {
+        let pages = "SELECT page, total FROM book WHERE id = ?1";
+        return db.conn.query_row(pages, [book], |r| Ok((r.get(0)?, r.get(1)?))).optional();
+    }
+    let (done, all) = db.conn.query_row(
+        "SELECT COUNT(done_day), COUNT(*) FROM task WHERE goal_id = ?1 AND deleted_day IS NULL",
+        [g.id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    Ok((all > 0).then_some((done, all)))
+}
+
+/// To the next quarter. A goal for a whole year moves to the next year.
+pub fn move_to_next(db: &Db, id: i64) -> Result<()> {
+    let next = get(db, id)?.quarter.next();
+    db.conn.execute("UPDATE goal SET year = ?2, quarter = ?3 WHERE id = ?1", params![id, next.year, next.q])?;
+    Ok(())
+}
+
+/// Unfinished week goals and those finished this week.
+pub fn week_goals(db: &Db, today: Day) -> Result<Vec<WeekGoal>> {
+    let mut query = db
+        .conn
+        .prepare_cached("SELECT id, title, done_day FROM week_goal WHERE done_day IS NULL OR done_day >= ?1 ORDER BY id")?;
+    let rows = query
+        .query_map([week_start(today)], |r| Ok(WeekGoal { id: r.get(0)?, title: r.get(1)?, done_day: r.get(2)? }))?;
+    rows.collect()
+}
+
+pub fn add_week(db: &Db, title: &str) -> Result<i64> {
+    db.conn.execute("INSERT INTO week_goal(title) VALUES(?1)", [title])?;
+    Ok(db.conn.last_insert_rowid())
+}
+
+pub fn rename_week(db: &Db, id: i64, title: &str) -> Result<()> {
+    db.conn.execute("UPDATE week_goal SET title = ?2 WHERE id = ?1", params![id, title])?;
+    Ok(())
+}
+
+pub fn set_week_done(db: &Db, id: i64, day: Option<Day>) -> Result<()> {
+    db.conn.execute("UPDATE week_goal SET done_day = ?2 WHERE id = ?1", params![id, day])?;
+    Ok(())
+}
+
+pub fn delete_week(db: &Db, id: i64) -> Result<()> {
+    db.conn.execute("DELETE FROM week_goal WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+pub fn wishes(db: &Db) -> Result<Vec<(i64, String)>> {
+    let mut query = db.conn.prepare_cached("SELECT id, title FROM wish ORDER BY id")?;
+    query.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
+}
+
+pub fn add_wish(db: &Db, title: &str) -> Result<i64> {
+    db.conn.execute("INSERT INTO wish(title) VALUES(?1)", [title])?;
+    Ok(db.conn.last_insert_rowid())
+}
+
+pub fn rename_wish(db: &Db, id: i64, title: &str) -> Result<()> {
+    db.conn.execute("UPDATE wish SET title = ?2 WHERE id = ?1", params![id, title])?;
+    Ok(())
+}
+
+pub fn delete_wish(db: &Db, id: i64) -> Result<()> {
+    db.conn.execute("DELETE FROM wish WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+/// Turns a wish into a goal of the current quarter.
+pub fn promote_wish(db: &Db, id: i64, today: Day) -> Result<Quarter> {
+    let title: String = db.conn.query_row("SELECT title FROM wish WHERE id = ?1", [id], |r| r.get(0))?;
+    let quarter = Quarter::of(today);
+    let tx = db.conn.unchecked_transaction()?;
+    add(db, &title, quarter, None)?;
+    delete_wish(db, id)?;
+    tx.commit()?;
+    Ok(quarter)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::open_memory;
+    use crate::reading::{self, NewBook};
+    use crate::tasks::{self, TaskInput};
+
+    const Q1: Quarter = Quarter { year: 2027, q: 1 };
+    const Q4: Quarter = Quarter { year: 2027, q: 4 };
+
+    fn day(m: u32, d: u32) -> Day {
+        Day::from_ymd_opt(2027, m, d).unwrap()
+    }
+
+    fn goal(db: &Db, id: i64) -> Goal {
+        get(db, id).unwrap()
+    }
+
+    #[test]
+    fn progress_counts_linked_tasks() {
+        let db = open_memory();
+        let id = add(&db, "Pass the exam", Q1, None).unwrap();
+        assert_eq!(progress(&db, &goal(&db, id)).unwrap(), None);
+        for n in 1..=6 {
+            let t = TaskInput { title: format!("t{n}"), quadrant: 1, list_id: None, due: None, goal_id: Some(id) };
+            tasks::add(&db, &t).unwrap();
+        }
+        for n in [1, 2, 6] {
+            tasks::set_done(&db, n, Some(day(2, 11))).unwrap();
+        }
+        tasks::delete(&db, 6, day(2, 11)).unwrap();
+        assert_eq!(progress(&db, &goal(&db, id)).unwrap(), Some((2, 5)));
+    }
+
+    #[test]
+    fn progress_of_a_book_uses_pages() {
+        let db = open_memory();
+        let b = NewBook { title: "Walden".into(), total: 604, page: 215, per_day: None };
+        let book = reading::add_book(&db, &b, day(2, 11)).unwrap();
+        let id = add(&db, "Finish the Walden", Q1, Some(book)).unwrap();
+        assert_eq!(progress(&db, &goal(&db, id)).unwrap(), Some((215, 604)));
+        reading::delete_book(&db, book, day(2, 11)).unwrap();
+        assert_eq!(progress(&db, &goal(&db, id)).unwrap(), None);
+    }
+
+    #[test]
+    fn a_quarter_holds_any_number_of_goals() {
+        let db = open_memory();
+        for _ in 0..12 {
+            add(&db, "g", Q1, None).unwrap();
+        }
+        assert_eq!(in_quarter(&db, Q1).unwrap().len(), 12);
+        assert!(in_quarter(&db, Q4).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_goal_for_the_whole_year() {
+        let db = open_memory();
+        let year = Quarter { year: 2027, q: 0 };
+        let id = add(&db, "Learn to play the piano", year, None).unwrap();
+        add(&db, "g", Q1, None).unwrap();
+        assert_eq!(in_quarter(&db, year).unwrap().len(), 1, "it is in no quarter");
+        assert_eq!(open_goals(&db).unwrap()[0].id, id, "it comes before the quarters");
+        assert_eq!((year.first_day(), year.last_day()), (day(1, 1), day(12, 31)));
+        move_to_next(&db, id).unwrap();
+        assert_eq!(goal(&db, id).quarter, Quarter { year: 2028, q: 0 });
+        assert_eq!(goal(&db, id).quarter.label(), "Whole year 2028");
+    }
+
+    #[test]
+    fn move_to_next_quarter() {
+        let db = open_memory();
+        let id = add(&db, "g", Q4, None).unwrap();
+        move_to_next(&db, id).unwrap();
+        assert_eq!(goal(&db, id).quarter, Quarter { year: 2028, q: 1 });
+    }
+
+    #[test]
+    fn open_goals_leaves_out_finished_ones() {
+        let db = open_memory();
+        let later = add(&db, "later", Q4, None).unwrap();
+        let first = add(&db, "first", Q1, None).unwrap();
+        let done = add(&db, "done", Q1, None).unwrap();
+        set_done(&db, done, Some(day(2, 11))).unwrap();
+        assert_eq!(open_goals(&db).unwrap().iter().map(|g| g.id).collect::<Vec<_>>(), [first, later]);
+        update(&db, first, "renamed", None).unwrap();
+        delete(&db, later).unwrap();
+        assert_eq!(open_goals(&db).unwrap()[0].title, "renamed");
+    }
+
+    #[test]
+    fn week_goals_leave_on_monday() {
+        let db = open_memory();
+        for n in 1..=5 {
+            add_week(&db, &format!("w{n}")).unwrap();
+        }
+        set_week_done(&db, 1, Some(day(2, 11))).unwrap();
+        assert_eq!(week_goals(&db, day(2, 14)).unwrap().len(), 5);
+        let monday = week_goals(&db, day(2, 15)).unwrap();
+        assert_eq!(monday.iter().map(|w| w.id).collect::<Vec<_>>(), [2, 3, 4, 5]);
+        rename_week(&db, 2, "new name").unwrap();
+        delete_week(&db, 3).unwrap();
+        assert_eq!(week_goals(&db, day(2, 15)).unwrap()[0].title, "new name");
+        assert_eq!(week_goals(&db, day(2, 15)).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn wish_goes_to_the_current_quarter() {
+        let db = open_memory();
+        let id = add_wish(&db, "Learn to swim").unwrap();
+        rename_wish(&db, id, "Swim 1 km").unwrap();
+        assert_eq!(promote_wish(&db, id, day(2, 11)).unwrap(), Q1);
+        assert_eq!(in_quarter(&db, Q1).unwrap()[0].title, "Swim 1 km");
+        assert!(wishes(&db).unwrap().is_empty());
+        let other = add_wish(&db, "See the northern lights").unwrap();
+        delete_wish(&db, other).unwrap();
+        assert!(wishes(&db).unwrap().is_empty());
+    }
+}
