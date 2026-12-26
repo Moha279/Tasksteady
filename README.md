@@ -36,10 +36,11 @@ Release build with 500 tasks and a year of days, on 26 December 2026. Memory is 
 | Situation | Memory | CPU, one core |
 |---|---|---|
 | Timer window, idle | 3.9 MB | 0% |
-| Timer running, list and note floating | 7.8 MB | 0.07% |
-| Main window open, any page | 9 to 11.2 MB | mostly up to 0.17% |
+| Timer running, list and note floating | 7.7 MB | 0.12% |
+| All three put away as lines | 7.8 MB | 0.12% |
+| Main window open, any page | 9.5 to 11.6 MB | up to 0.3% |
 
-Short peaks happen: the highest five-second reading was 2.24%, on the Today page. In 45 one-second readings of that page, 42 were at or below 0.27% and the highest was 2.43%. Measure it yourself with `tools\measure.ps1`.
+CPU use has short peaks now and then. Measure it yourself with `tools\measure.ps1`.
 
 </details>
 
@@ -47,7 +48,7 @@ Short peaks happen: the highest five-second reading was 2.24%, on the Today page
 
 - **Home** shows how steady you are: one line with the share of your plan you did each day, by week or by month. Next to it is what is left for today.
 - **Today** has your routines on the left and a priority matrix on the right: urgent, important, both, neither.
-- **Focus** is a Pomodoro timer and a stopwatch. Press Start and go. You can pick a subject, a routine or a task, but you don't have to. Breaks start on a click or by themselves.
+- **Focus** is a Pomodoro timer and a stopwatch. Press Start and go. You can pick a subject, a routine or a task, but you don't have to. Breaks start on a click or by themselves. Each session can take a note, and you can change what it was for.
 - **Routines** can be a simple tick, a number of minutes, or pages of a book. The week table shows what you kept.
 - **Goals** are for this week, this quarter or the whole year. A goal can follow its tasks or a book.
 - **Notes** hold something for a moment. Copy it, then delete it.
