@@ -1,5 +1,5 @@
 use crate::db::{Day, Db};
-use rusqlite::{Result, params};
+use rusqlite::{OptionalExtension, Result, params};
 
 /// A longer silence between two ticks means the computer slept.
 const SLEEP_MS: i64 = 10_000;
@@ -122,6 +122,7 @@ pub struct Session {
     pub started: i64,
     pub ended: i64,
     pub seconds: u32,
+    pub note: String,
 }
 
 /// Every `now` is Unix milliseconds.
@@ -163,9 +164,9 @@ impl Timer {
         });
     }
 
-    /// Changes nothing while a session or a break is on.
+    /// Changes nothing while a session or a break is on. A session whose time is up is stored already.
     pub fn set_length(&mut self, length: Length) {
-        if matches!(self.phase, Phase::Idle | Phase::Offer) {
+        if matches!(self.phase, Phase::Idle | Phase::Offer | Phase::Finished) {
             self.length = length;
             self.clear();
         }
@@ -290,6 +291,7 @@ impl Timer {
             started: self.started / 1000,
             ended: (self.last + extra) / 1000,
             seconds,
+            note: String::new(),
         })
     }
 
@@ -318,6 +320,20 @@ impl Timer {
             return 0.0;
         }
         ((self.counted_ms + self.uncounted(now)) as f32 / total as f32).min(1.0)
+    }
+
+    /// What the Focus page shows: state, seconds, and the filled part of the ring. When the time is up,
+    /// the page is at the break already, or back at the start if no break is wanted.
+    pub fn page(&self, now: i64) -> (Phase, u32, f32) {
+        let seconds = self.shown_seconds(now);
+        match self.phase {
+            Phase::Finished | Phase::Offer if self.rest.minutes == 0 => (Phase::Idle, self.length.seconds(), 0.0),
+            Phase::Finished | Phase::Offer => (Phase::Offer, self.rest.minutes * 60, 1.0),
+            Phase::Break => (Phase::Break, seconds, 1.0 - self.progress(now)),
+            // A round of the stopwatch is an hour.
+            phase if self.length == Length::Up => (phase, seconds, (seconds % 3600) as f32 / 3600.0),
+            phase => (phase, seconds, self.progress(now)),
+        }
     }
 
     fn total_ms(&self) -> i64 {
@@ -375,17 +391,31 @@ pub fn save(db: &Db, s: &Session, day: Day) -> Result<i64> {
     let (task, routine) = ids(&s.target);
     // The lookups give NULL when the task, routine or list was removed while the timer ran.
     db.conn.execute(
-        "INSERT INTO session(day, title, task_id, routine_id, list_id, started, ended, seconds)
+        "INSERT INTO session(day, title, task_id, routine_id, list_id, started, ended, seconds, note)
          VALUES(?1, ?2, (SELECT id FROM task WHERE id = ?3), (SELECT id FROM routine WHERE id = ?4),
-                (SELECT id FROM list WHERE id = ?5), ?6, ?7, ?8)",
-        params![day, s.target.title, task, routine, s.target.list_id, s.started, s.ended, s.seconds],
+                (SELECT id FROM list WHERE id = ?5), ?6, ?7, ?8, ?9)",
+        params![day, s.target.title, task, routine, s.target.list_id, s.started, s.ended, s.seconds, s.note],
     )?;
     Ok(db.conn.last_insert_rowid())
 }
 
+pub fn set_note(db: &Db, row: i64, note: &str) -> Result<()> {
+    db.conn.execute("UPDATE session SET note = ?2 WHERE id = ?1", params![row, note])?;
+    Ok(())
+}
+
+/// Returns the deleted session and its day. `save` puts it back.
+pub fn delete(db: &Db, row: i64) -> Result<Option<(Session, Day)>> {
+    let day = db.conn.query_row("SELECT day FROM session WHERE id = ?1", [row], |r| r.get(0)).optional()?;
+    let Some(day) = day else { return Ok(None) };
+    let gone = sessions_on(db, day)?.into_iter().find(|s| s.row == Some(row));
+    db.conn.execute("DELETE FROM session WHERE id = ?1", [row])?;
+    Ok(gone.map(|s| (Session { row: None, ..s }, day)))
+}
+
 pub fn sessions_on(db: &Db, day: Day) -> Result<Vec<Session>> {
     let mut query = db.conn.prepare_cached(
-        "SELECT id, task_id, routine_id, list_id, title, started, ended, seconds
+        "SELECT id, task_id, routine_id, list_id, title, started, ended, seconds, note
          FROM session WHERE day = ?1 ORDER BY started, id",
     )?;
     let rows = query.query_map([day], |r| {
@@ -400,6 +430,7 @@ pub fn sessions_on(db: &Db, day: Day) -> Result<Vec<Session>> {
             started: r.get(5)?,
             ended: r.get(6)?,
             seconds: r.get(7)?,
+            note: r.get(8)?,
         })
     })?;
     rows.collect()
@@ -693,5 +724,47 @@ mod tests {
         save(&db, &t.stop(now).unwrap(), day).unwrap();
         let all = sessions_on(&db, day).unwrap();
         assert_eq!((all[0].target.title.as_str(), all[0].target.source), ("Gone", Source::Free));
+    }
+
+    #[test]
+    fn the_page_goes_on_to_the_break_when_the_time_is_up() {
+        let (mut t, mut now) = started(Length::Down(1));
+        t.set_rest(Rest { minutes: 5, auto: false });
+        run(&mut t, &mut now, 15);
+        assert_eq!(t.page(now), (Phase::Running, 45, 0.25));
+        run(&mut t, &mut now, 45);
+        assert_eq!((t.phase(), t.page(now)), (Phase::Finished, (Phase::Offer, 300, 1.0)));
+        t.set_rest(Rest { minutes: 0, auto: false });
+        assert_eq!(t.page(now), (Phase::Idle, 60, 0.0), "without a break it is at the start again");
+        t.set_length(Length::Down(25));
+        assert_eq!((t.phase(), t.page(now)), (Phase::Idle, (Phase::Idle, 1500, 0.0)));
+        t.set_rest(Rest { minutes: 1, auto: false });
+        t.start_break(now);
+        run(&mut t, &mut now, 15);
+        assert_eq!(t.page(now), (Phase::Break, 45, 0.75), "the ring empties");
+    }
+
+    #[test]
+    fn the_ring_of_the_stopwatch_goes_round_once_an_hour() {
+        let (mut t, mut now) = started(Length::Up);
+        run(&mut t, &mut now, 4500);
+        assert_eq!(t.page(now), (Phase::Running, 4500, 0.25));
+    }
+
+    #[test]
+    fn a_deleted_session_comes_back_with_its_note() {
+        let db = db::open_memory();
+        let day = "2027-02-10".parse().unwrap();
+        let s = Session { row: None, target: free(), started: 100, ended: 1700, seconds: 1500, note: String::new() };
+        let row = save(&db, &s, day).unwrap();
+        set_note(&db, row, "Chapter 4").unwrap();
+        // The clock goes on saving the session it runs on.
+        save(&db, &Session { row: Some(row), seconds: 1560, ..s.clone() }, day).unwrap();
+        let (gone, from) = delete(&db, row).unwrap().unwrap();
+        assert_eq!((gone.note.as_str(), gone.seconds, from), ("Chapter 4", 1560, day));
+        assert!(sessions_on(&db, day).unwrap().is_empty());
+        assert!(delete(&db, row).unwrap().is_none(), "it is gone already");
+        let back = save(&db, &gone, from).unwrap();
+        assert_eq!(sessions_on(&db, day).unwrap(), [Session { row: Some(back), ..gone }]);
     }
 }

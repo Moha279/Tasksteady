@@ -52,7 +52,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let started = at(hour).map_or(0, |t| t.timestamp());
             let target = Target { source, list_id, title: title.into() };
             let ended = started + i64::from(minutes) * 60;
-            focus::save(&db, &Session { row: None, target, started, ended, seconds: minutes * 60 }, day)
+            focus::save(&db, &Session { row: None, target, started, ended, seconds: minutes * 60, note: String::new() }, day)
         };
         if i % 7 != 2 {
             focus(9, Source::Routine(3), Some(math), "Study", if day == today { 40 } else { 45 + i as u32 * 13 % 50 })?;

@@ -103,7 +103,7 @@ try {
     $app = Start-Process $exe '--quiet' -PassThru
     $null = Get-AppWindow 'Tasksteady timer'
     Measure-App 'Timer, idle' 15 0
-    Send-Click 'Tasksteady timer' 173 28
+    Send-Click 'Tasksteady timer' 151 28
     Measure-App 'Timer running' 15 0.5
     Save-Picture 'Tasksteady timer' 'timer'
     # Starting it again opens the main window of the running one.
@@ -114,7 +114,7 @@ try {
         Measure-App "Timer running, $($tab[0]) open" 25 1
         Save-Picture 'Tasksteady' $tab[0]
         # Floats the first note.
-        if ($tab[0] -eq 'Notes') { Send-Click 'Tasksteady' 541 123; $null = Get-AppWindow 'Tasksteady note' }
+        if ($tab[0] -eq 'Notes') { Send-Click 'Tasksteady' 604 123; $null = Get-AppWindow 'Tasksteady note' }
     }
     Send-Click 'Tasksteady' 310 78
     $null = Get-AppWindow 'Tasksteady list'
@@ -122,6 +122,10 @@ try {
     Measure-App 'Timer running, list and note floating, main closed' 15 0.5
     Save-Picture 'Tasksteady list' 'list'
     Save-Picture 'Tasksteady note' 'note'
+    Send-Click 'Tasksteady timer' 235 28
+    Send-Click 'Tasksteady list' 247 22
+    Send-Click 'Tasksteady note' 225 17
+    Measure-App 'Timer running, all three put away as lines' 15 0.5
 }
 finally {
     if ($app -and -not $app.HasExited) { Stop-Process $app.Id; $app.WaitForExit() }

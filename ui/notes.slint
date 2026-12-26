@@ -203,6 +203,7 @@ export component NoteWindow inherits Window {
     callback typed(title: string, text: string, cursor: int) -> int;
     callback joined(title: string, text: string) -> int;
     callback unfloat();
+    callback to-edge();
     callback fade(value: int, final: bool);
 
     title: "Tasksteady note";
@@ -234,7 +235,8 @@ export component NoteWindow inherits Window {
                         changed(value, final) => { root.fade(value, final); }
                         clicked => { root.slider-open = !root.slider-open; }
                     }
-                    NoteIcon { icon: Icons.close; label: "Back to the Notes page"; clicked => { root.unfloat(); } }
+                    NoteIcon { icon: Icons.edge; label: "Put away at the top"; clicked => { root.slider-open = false; root.to-edge(); } }
+                    NoteIcon { icon: Icons.close; label: "Close. The note stays on the Notes page"; clicked => { root.unfloat(); } }
                 }
             }
             if root.slider-open: HorizontalLayout {

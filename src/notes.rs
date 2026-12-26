@@ -41,8 +41,19 @@ pub fn floating(db: &Db) -> Result<Option<Note>> {
     Ok(all(db)?.into_iter().find(|n| Some(n.id) == id))
 }
 
+/// The note that floated last, or the newest one.
+pub fn last_floating(db: &Db) -> Result<Option<Note>> {
+    let id = settings::get(db, "last_note")?.and_then(|id| id.parse::<i64>().ok());
+    let mut all = all(db)?;
+    let at = all.iter().position(|n| Some(n.id) == id).unwrap_or(0);
+    Ok((at < all.len()).then(|| all.swap_remove(at)))
+}
+
 /// 0 for none.
 pub fn set_floating(db: &Db, id: i64) -> Result<()> {
+    if id != 0 {
+        settings::set(db, "last_note", &id.to_string())?;
+    }
     settings::set(db, "floating_note", &id.to_string())
 }
 
@@ -170,5 +181,22 @@ mod tests {
         put_back(&db, &gone).unwrap();
         assert_eq!(all(&db).unwrap().len(), 2, "nothing is overwritten");
         assert_eq!(delete(&db, 99).unwrap(), None);
+    }
+
+    #[test]
+    fn the_note_that_floated_last_is_remembered() {
+        let db = open_memory();
+        assert_eq!(last_floating(&db).unwrap(), None);
+        let mut ids = Vec::new();
+        for text in ["one", "two", "three"] {
+            ids.push(add(&db, 1).unwrap());
+            set_text(&db, ids[ids.len() - 1], text, 1).unwrap();
+        }
+        assert_eq!(last_floating(&db).unwrap().unwrap().text, "three", "the newest at first");
+        set_floating(&db, ids[0]).unwrap();
+        set_floating(&db, 0).unwrap();
+        assert_eq!(last_floating(&db).unwrap().unwrap().text, "one");
+        delete(&db, ids[0]).unwrap();
+        assert_eq!(last_floating(&db).unwrap().unwrap().text, "three");
     }
 }

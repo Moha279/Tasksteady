@@ -3,20 +3,26 @@ use crate::main_window::{Main, Place};
 use crate::note_page::FloatingNote;
 use crate::pinned::Pinned;
 use crate::quickadd::QuickAdd;
-use crate::{EdgeWindow, TimerState, TimerWindow, Tray, win};
+use crate::{LineKind, TimerState, TimerWindow, Tray, view, win};
 use chrono::{Local, NaiveDateTime, TimeZone};
 use tasksteady::day::{Day, logical_day};
 use tasksteady::db::{self, Db};
 use tasksteady::focus::{self, Length, Phase, Rest, Session, Source, Target, Tick};
-use tasksteady::notes::Note;
+use tasksteady::notes::{self, Note};
 use tasksteady::score::{self, DayScore};
 use tasksteady::settings::{self, Mode};
 use tasksteady::tasks;
-use slint::{ComponentHandle, Image, PhysicalPosition, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, Weak};
+use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, Weak};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 use windows::Win32::Foundation::HWND;
+
+/// What the button in a message brings back.
+pub enum Gone {
+    Note(Note),
+    Session(Session, Day),
+}
 
 pub struct App {
     pub db: Db,
@@ -30,10 +36,8 @@ pub struct App {
     pub pinned: RefCell<Option<Pinned>>,
     pub quick: RefCell<Option<QuickAdd>>,
     pub note: RefCell<Option<FloatingNote>>,
-    /// The note that Undo brings back.
-    pub deleted: RefCell<Option<Note>>,
-    edge: RefCell<Option<EdgeWindow>>,
-    tray: Tray,
+    pub gone: RefCell<Option<Gone>>,
+    pub tray: Tray,
     second: Timer,
     pub main: RefCell<Option<Main>>,
     pub place: Place,
@@ -74,7 +78,7 @@ impl App {
         let tray = Tray::new()?;
         let floating = settings::load_floating(&db, "timer")?;
         let app = Rc::new_cyclic(|app| App {
-            float: Floater::new(app.clone(), &window, "timer", floating),
+            float: Floater::new(app.clone(), &window, "timer", floating, LineKind::Timer, App::open_timer),
             pinned: RefCell::default(),
             quick: RefCell::default(),
             main: RefCell::default(),
@@ -87,9 +91,8 @@ impl App {
             chosen: RefCell::new(Target::plain()),
             choices: RefCell::default(),
             note: RefCell::default(),
-            deleted: RefCell::default(),
+            gone: RefCell::default(),
             window,
-            edge: RefCell::default(),
             tray,
             second: Timer::default(),
             db,
@@ -180,9 +183,7 @@ impl App {
     pub fn start_focus(self: &Rc<Self>, t: Target) {
         let interrupted = self.timer.borrow_mut().start(t, now_ms());
         self.save_session(interrupted);
-        if self.float.state().mode == Mode::Edge {
-            self.set_mode(Mode::Pill);
-        }
+        self.open_timer();
         self.refresh();
     }
 
@@ -191,19 +192,79 @@ impl App {
         match phase {
             Phase::Running => self.timer.borrow_mut().pause(now_ms()),
             Phase::Paused => self.timer.borrow_mut().resume(now_ms()),
-            Phase::Idle => {
+            // The Focus page starts the next session right away when no break is wanted.
+            Phase::Idle | Phase::Finished | Phase::Offer => {
                 let chosen = self.chosen();
                 return self.focus_on(chosen);
             }
-            Phase::Finished | Phase::Offer | Phase::Break => {}
+            Phase::Break => {}
         }
         self.refresh_timer();
     }
 
     pub fn stop_focus(self: &Rc<Self>) {
+        let (in_time, counts_up) = {
+            let timer = self.timer.borrow();
+            (matches!(timer.phase(), Phase::Running | Phase::Paused), timer.length() == Length::Up)
+        };
         let session = self.timer.borrow_mut().finish(now_ms());
-        self.save_session(session);
+        let text = session.as_ref().map(view::saved_text);
+        let saved = self.save_session(session).is_some();
+        match text {
+            Some(text) if in_time && saved => {
+                self.say(&text);
+                if counts_up {
+                    win::play_done_sound();
+                }
+            }
+            None if in_time => self.say("Under a minute, not saved"),
+            _ => {}
+        }
         self.refresh();
+    }
+
+    /// Stops without keeping the session. Every minute it was stored, so it has to go again.
+    pub fn reset_focus(self: &Rc<Self>) {
+        let session = self.timer.borrow_mut().stop(now_ms());
+        if let Some(mut s) = session {
+            let day = logical_day(local(s.started));
+            if let Some(row) = s.row.take() {
+                match self.check(focus::delete(&self.db, row)) {
+                    Some(Some((stored, _))) => s.note = stored.note,
+                    Some(None) => {}
+                    None => return self.refresh(),
+                }
+            }
+            self.say(&format!("{} not saved", view::time_text(s.seconds / 60)));
+            self.offer(Gone::Session(s, day), "Save it");
+        }
+        self.refresh();
+    }
+
+    pub fn delete_session(self: &Rc<Self>, row: i64) {
+        if let Some(Some((session, day))) = self.check(focus::delete(&self.db, row)) {
+            self.say("Session deleted");
+            self.offer(Gone::Session(session, day), "Undo");
+        }
+        self.refresh();
+    }
+
+    pub fn undo(self: &Rc<Self>) {
+        match self.gone.take() {
+            Some(Gone::Note(note)) => {
+                self.check(notes::put_back(&self.db, &note));
+                self.say("The note is back");
+                self.show_note();
+                self.refresh_main();
+            }
+            Some(Gone::Session(session, day)) => {
+                if self.store(&session, day).is_some() {
+                    self.say(&view::saved_text(&session));
+                }
+                self.refresh();
+            }
+            None => {}
+        }
     }
 
     /// Saves the running session before the app closes.
@@ -215,8 +276,11 @@ impl App {
 
     fn save_session(&self, session: Option<Session>) -> Option<i64> {
         let s = session?;
-        let day = logical_day(local(s.started));
-        let row = self.check(focus::save(&self.db, &s, day));
+        self.store(&s, logical_day(local(s.started)))
+    }
+
+    fn store(&self, s: &Session, day: Day) -> Option<i64> {
+        let row = self.check(focus::save(&self.db, s, day));
         if day < self.day.get() {
             self.check(score::late_minutes(&self.db, day));
         }
@@ -240,21 +304,26 @@ impl App {
         let tick = self.timer.borrow_mut().tick(now);
         match tick {
             Tick::Nothing => return self.refresh_timer(),
-            Tick::BreakOver => win::play_done_sound(),
+            Tick::BreakOver => {
+                win::play_done_sound();
+                self.say("Break is over");
+            }
             Tick::Checkpoint | Tick::TimeUp => {
                 let session = self.timer.borrow().session(now);
+                let text = session.as_ref().map(view::saved_text);
                 if let Some(row) = self.save_session(session) {
                     self.timer.borrow_mut().saved_as(row);
+                    if tick == Tick::TimeUp {
+                        self.say(&text.unwrap_or_default());
+                    }
                 }
                 if tick == Tick::TimeUp {
                     self.timer.borrow_mut().rest_by_itself(now);
                     win::play_done_sound();
-                    if self.float.state().mode == Mode::Edge {
-                        self.set_mode(Mode::Pill);
-                    }
                     if !self.float.state().shown {
                         self.show_timer(true);
                     }
+                    self.open_timer();
                 }
             }
         }
@@ -278,12 +347,10 @@ impl App {
             self.second.stop();
         }
 
-        if let Some(edge) = &*self.edge.borrow() {
-            edge.set_progress(timer.progress(now));
-        }
+        self.float.set_progress(timer.progress(now));
         let w = &self.window;
         let seconds = timer.shown_seconds(now);
-        w.set_clock(format!("{:02}:{:02}", seconds / 60, seconds % 60).into());
+        w.set_clock(view::clock(seconds).into());
         w.set_progress(timer.progress(now));
         w.set_what(match (phase, timer.target()) {
             (Phase::Break, _) => "Break".into(),
@@ -305,14 +372,7 @@ impl App {
     }
 
     pub fn shown_state(&self) -> TimerState {
-        match self.timer.borrow().phase() {
-            Phase::Idle => TimerState::Idle,
-            Phase::Running => TimerState::Running,
-            Phase::Paused => TimerState::Paused,
-            Phase::Finished => TimerState::Finished,
-            Phase::Offer => TimerState::Offer,
-            Phase::Break => TimerState::Break,
-        }
+        state_of(self.timer.borrow().phase())
     }
 
     pub fn take_break(self: &Rc<Self>) {
@@ -347,7 +407,11 @@ impl App {
         });
         on!(on_take_break, |app| app.take_break());
         on!(on_set_pill, |app, on| app.set_mode(if on { Mode::Pill } else { Mode::Card }));
-        on!(on_to_edge, |app| app.set_mode(Mode::Edge));
+        on!(on_to_edge, |app| app.later(|app| {
+            app.check(app.float.put_away());
+            app.refresh_timer();
+        }));
+        on!(on_put_out, |app| app.later(|app| app.show_timer(false)));
         on!(on_fade, |app, value, last| app.window.set_transparency(app.float.fade(value, last)));
     }
 
@@ -367,52 +431,27 @@ impl App {
         self.apply_mode();
     }
 
-    /// Shows the card, the pill or the edge line, whichever is chosen.
+    /// Brings the timer back from its line at the top, in the size it had.
+    fn open_timer(self: &Rc<Self>) {
+        let f = self.float.state();
+        if f.shown && f.mode == Mode::Edge {
+            // Widths as in timer.slint.
+            let (mode, width) = if self.window.get_pill() { (Mode::Pill, 270) } else { (Mode::Card, 290) };
+            self.check(self.float.open_below(mode, width));
+            self.apply_mode();
+        }
+    }
+
+    /// Shows the card, the pill or the line, whichever is chosen.
     fn apply_mode(self: &Rc<Self>) {
         let f = self.float.state();
         self.tray.set_timer_shown(f.shown);
-        let result = (|| {
-            if !(f.shown && f.mode == Mode::Edge)
-                && let Some(edge) = self.edge.take()
-            {
-                edge.hide()?;
-            }
-            if !f.shown || f.mode == Mode::Edge {
-                self.float.hide()?;
-                return if f.shown { self.show_edge() } else { Ok(()) };
-            }
-            let w = &self.window;
-            w.set_pill(f.mode == Mode::Pill);
-            w.set_transparency(f.transparency as i32);
-            self.float.show()
-        })();
-        self.check(result);
-        self.refresh_timer();
-    }
-
-    fn show_edge(self: &Rc<Self>) -> Result<(), slint::PlatformError> {
-        let Some(screen) = win::main_screen() else { return Ok(()) };
-        if self.edge.borrow().is_none() {
-            let edge = EdgeWindow::new()?;
-            crate::tips::connect(&edge);
-            let weak = Rc::downgrade(self);
-            edge.on_open(move || {
-                if let Some(app) = weak.upgrade() {
-                    // Closes the line, so not before its click is over.
-                    app.later(|app| app.set_mode(Mode::Pill));
-                }
-            });
-            edge.window().set_position(PhysicalPosition::new(screen.x, screen.y));
-            edge.show()?;
-            when_created(edge.as_weak(), move |edge, h| {
-                win::make_line(h);
-                let left = (screen.w - edge.window().size().width as i32) / 2;
-                edge.window().set_position(PhysicalPosition::new(screen.x + left, screen.y));
-                win::set_opacity(h, 0);
-            });
-            *self.edge.borrow_mut() = Some(edge);
+        if f.mode != Mode::Edge {
+            self.window.set_pill(f.mode == Mode::Pill);
         }
-        Ok(())
+        self.window.set_transparency(f.transparency as i32);
+        self.check(if f.shown { self.float.show() } else { self.float.hide() });
+        self.refresh_timer();
     }
 
     // ---- tray
@@ -439,7 +478,7 @@ impl App {
         self.tray.on_pressed(on(|app| {
             let f = app.float.state();
             if f.shown && f.mode == Mode::Edge {
-                app.set_mode(Mode::Pill);
+                app.open_timer();
             } else {
                 app.open_main();
             }
@@ -448,9 +487,22 @@ impl App {
             let shown = app.float.state().shown;
             app.show_timer(!shown);
         }));
+        self.tray.on_toggle_list(on(|app| app.toggle_list()));
+        self.tray.on_toggle_note(on(|app| app.toggle_note()));
         self.tray.on_quit(|| {
             let _ = slint::quit_event_loop();
         });
+    }
+}
+
+pub fn state_of(phase: Phase) -> TimerState {
+    match phase {
+        Phase::Idle => TimerState::Idle,
+        Phase::Running => TimerState::Running,
+        Phase::Paused => TimerState::Paused,
+        Phase::Finished => TimerState::Finished,
+        Phase::Offer => TimerState::Offer,
+        Phase::Break => TimerState::Break,
     }
 }
 

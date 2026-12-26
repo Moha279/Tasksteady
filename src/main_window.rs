@@ -1,13 +1,12 @@
 //! The main window: filling the pages, and everything a click there does.
 //! Home, Focus and Notes have their own files for what goes beyond that.
 
-use crate::app::{App, when_created};
+use crate::app::{App, Gone, when_created};
 use crate::{Act, Data, Date, Form, FormKind, MainWindow, view, win};
 use crate::{BookRow, CheckRow, GoalRow, ListRow, NoteRow, PinRow, QuarterRow, RoutineRow, SessionRow, SubjectRow, TaskRow, WeekLine};
 use chrono::{Datelike, Days};
 use tasksteady::day::{Day, Quarter};
-use tasksteady::focus::{Phase, Rest, Target};
-use tasksteady::notes::Note;
+use tasksteady::focus::{self, Phase, Rest, Target};
 use tasksteady::reading::{Logged, NewBook};
 use tasksteady::routines::{Kind, Part, Routine};
 use tasksteady::tasks::{Task, TaskInput, clean_title};
@@ -21,7 +20,7 @@ type Rows<T> = Rc<VecModel<T>>;
 /// Page numbers, as in `Data.tab`.
 pub const HOME: i32 = 4;
 pub const FOCUS: i32 = 5;
-const NOTES: i32 = 6;
+pub const NOTES: i32 = 6;
 
 /// What the user looks at. Kept while the window is closed, so it opens at the same place.
 pub struct Place {
@@ -90,6 +89,12 @@ pub struct Main {
 
 /// Changes only the rows that differ, so the keyboard focus and the scroll position stay.
 pub fn sync<T: Clone + PartialEq + 'static>(model: &VecModel<T>, new: Vec<T>) {
+    // New rows on top push the others down, together with the keyboard.
+    let more = new.len().saturating_sub(model.row_count());
+    if more > 0 && model.iter().eq(new[more..].iter().cloned()) {
+        new.into_iter().take(more).enumerate().for_each(|(i, row)| model.insert(i, row));
+        return;
+    }
     while model.row_count() > new.len() {
         model.remove(model.row_count() - 1);
     }
@@ -272,9 +277,9 @@ impl App {
         let show = |app: &App, text: &str| {
             if let Some(main) = &*app.main.borrow() {
                 Data::get(&main.window).set_message(text.into());
-                Data::get(&main.window).set_undo(false);
+                Data::get(&main.window).set_answer("".into());
             }
-            app.deleted.take();
+            app.gone.take();
         };
         show(self, text);
         let weak = Rc::downgrade(self);
@@ -285,11 +290,11 @@ impl App {
         });
     }
 
-    /// Adds Undo to the line that `say` just showed.
-    pub fn offer_undo(&self, note: Note) {
-        self.deleted.replace(Some(note));
+    /// Adds a button to the line that `say` just showed.
+    pub fn offer(&self, gone: Gone, button: &str) {
+        self.gone.replace(Some(gone));
         if let Some(main) = &*self.main.borrow() {
-            Data::get(&main.window).set_undo(true);
+            Data::get(&main.window).set_answer(button.into());
         }
     }
 
@@ -338,6 +343,12 @@ impl App {
         });
         on!(act.on_play_pause, |app| app.play_pause());
         on!(act.on_stop, |app| app.stop_focus());
+        on!(act.on_reset, |app| app.reset_focus());
+        on!(act.on_delete_session, |app, session| app.delete_session(session as i64));
+        // The row on screen has the text already.
+        on!(act.on_session_note, |app, session, text| {
+            app.check(focus::set_note(&app.db, session as i64, &text));
+        });
         on!(act.on_take_break, |app| app.take_break());
         on!(act.on_set_stopwatch, |app, on| app.set_stopwatch(on));
         on!(act.on_set_length, |app, text| app.type_length(&text));
@@ -365,7 +376,7 @@ impl App {
         });
         on!(act.on_note_copied, |app| app.say("Copied"));
         on!(act.on_delete_note, |app, id| app.delete_note(id as i64));
-        on!(act.on_float_note, |app, id| app.float_note(id as i64));
+        on!(act.on_float_note, |app, id| app.float_from_page(id as i64));
         on!(act.on_undo, |app| app.undo());
         on!(act.on_tick_routine, |app, id, on| app.change(routines::set_tick(&app.db, id as i64, app.day.get(), on)));
         on!(act.on_focus_routine, |app, id| app.focus_routine(id as i64));

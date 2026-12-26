@@ -1,5 +1,5 @@
 import { Theme, Icons } from "theme.slint";
-import { TimerState } from "data.slint";
+import { TimerState, LineKind } from "data.slint";
 import { Tips, Press, IconButton, FadeButton, LinkButton, CheckBox, ProgressLine, TransparencySlider } from "parts.slint";
 
 component DarkIcon inherits IconButton {
@@ -50,6 +50,7 @@ export component TimerWindow inherits Window {
     callback finish-task();
     callback set-pill(on: bool);
     callback to-edge();
+    callback put-out();
     callback fade(value: int, final: bool);
 
     title: "Tasksteady timer";
@@ -58,7 +59,7 @@ export component TimerWindow inherits Window {
     background: Theme.ink;
     default-font-family: Theme.text-font;
     default-font-size: 14px;
-    width: root.pill ? 236px : 260px;
+    width: root.pill ? 270px : 290px;
     height: root.pill ? 40px : root.slider-open ? 128px : 92px;
 
     WindowMoveArea {
@@ -66,7 +67,7 @@ export component TimerWindow inherits Window {
         if root.pill: HorizontalLayout {
             padding-left: 14px;
             padding-right: 8px;
-            spacing: 4px;
+            spacing: 2px;
             Clock {
                 y: (parent.height - self.height) / 2;
                 size: 17px;
@@ -95,7 +96,8 @@ export component TimerWindow inherits Window {
                 }
             }
             if !root.over: VerticalLayout { alignment: center; DarkIcon { icon: Icons.card; label: "Bigger"; clicked => { root.set-pill(false); } } }
-            if !root.over: VerticalLayout { alignment: center; DarkIcon { icon: Icons.edge; label: "Shrink to a line at the top of the screen. Click the line to get it back"; clicked => { root.to-edge(); } } }
+            if !root.over: VerticalLayout { alignment: center; DarkIcon { icon: Icons.edge; label: "Put away at the top"; clicked => { root.to-edge(); } } }
+            VerticalLayout { alignment: center; DarkIcon { icon: Icons.close; label: "Close. The timer keeps running"; clicked => { root.put-out(); } } }
         }
         if !root.pill: VerticalLayout {
             padding: 12px;
@@ -104,7 +106,7 @@ export component TimerWindow inherits Window {
             alignment: start;
             HorizontalLayout {
                 height: 32px;
-                spacing: 4px;
+                spacing: 2px;
                 Clock {
                     size: 30px;
                     text: root.clock;
@@ -135,6 +137,8 @@ export component TimerWindow inherits Window {
                     clicked => { root.slider-open = !root.slider-open; }
                 }
                 if !root.over: DarkIcon { icon: Icons.pill; label: "Smaller"; clicked => { root.slider-open = false; root.set-pill(true); } }
+                if !root.over: DarkIcon { icon: Icons.edge; label: "Put away at the top"; clicked => { root.slider-open = false; root.to-edge(); } }
+                DarkIcon { icon: Icons.close; label: "Close. The timer keeps running"; clicked => { root.put-out(); } }
             }
             HorizontalLayout {
                 height: 28px;
@@ -168,23 +172,26 @@ export component TimerWindow inherits Window {
     }
 }
 
-// A thin line along the top of the screen. Clicks pass through it.
+// A line at the top of the screen that stands for a window that was put away.
 export component EdgeWindow inherits Window {
+    in property <LineKind> kind;
     in property <float> progress;
     callback open();
-    title: "Tasksteady edge";
+    title: "Tasksteady line";
     no-frame: true;
     always-on-top: true;
-    background: #8fa3a5;
+    background: root.kind == LineKind.timer ? #8fa3a5 : root.kind == LineKind.tasks ? Theme.kept : Theme.note-line;
     // Short, so that window corners and most browser tabs below it stay free.
-    width: 240px;
-    height: 7px;
-    Press {
+    width: root.kind == LineKind.timer ? 240px : 160px;
+    height: touch.hover ? 10px : 7px;
+    touch := Press {
         width: 100%;
         height: 100%;
         radius: 0px;
-        label: "Show the timer again";
+        label: root.kind == LineKind.timer ? "Show the timer" : root.kind == LineKind.tasks ? "Show the tasks" : "Show the note";
+        changed hover => { Tips.over(self.hover ? self.label : ""); }
         clicked => { root.open(); }
-        Rectangle { x: 0; width: parent.width * clamp(root.progress, 0, 1); background: Theme.ink; }
+        if root.kind == LineKind.timer: Rectangle { x: 0; width: parent.width * clamp(root.progress, 0, 1); background: Theme.ink; }
+        if root.kind == LineKind.note: Rectangle { y: parent.height - 1px; height: 1px; background: Theme.rest; }
     }
 }

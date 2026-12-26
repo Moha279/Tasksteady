@@ -1,8 +1,9 @@
-//! What the timer and the pinned list share: they stay on top, turn transparent, and remember their place.
+//! What the timer, the pinned list and the floating note share: they stay on top, turn transparent, remember their
+//! place, and can be put away as a line at the top of the screen.
 
 use crate::app::{App, when_created};
-use crate::win;
-use tasksteady::settings::{self, Floating};
+use crate::{EdgeWindow, LineKind, win};
+use tasksteady::settings::{self, Floating, Mode};
 use slint::winit_030::winit::event::WindowEvent;
 use slint::winit_030::{EventResult, WinitWindowAccessor};
 use slint::{ComponentHandle, PhysicalPosition, PlatformError, Timer, TimerMode, Weak};
@@ -16,6 +17,10 @@ pub struct Floater<T: ComponentHandle + 'static> {
     /// Name of its setting.
     key: &'static str,
     state: RefCell<Floating>,
+    kind: LineKind,
+    /// What a click on the line does.
+    open: fn(&Rc<App>),
+    line: RefCell<Option<EdgeWindow>>,
     pointer_over: Cell<bool>,
     has_keyboard: Cell<bool>,
     /// Asks for attention, so it is not transparent.
@@ -24,12 +29,15 @@ pub struct Floater<T: ComponentHandle + 'static> {
 }
 
 impl<T: ComponentHandle + 'static> Floater<T> {
-    pub fn new(app: RcWeak<App>, window: &T, key: &'static str, state: Floating) -> Rc<Self> {
+    pub fn new(app: RcWeak<App>, window: &T, key: &'static str, state: Floating, kind: LineKind, open: fn(&Rc<App>)) -> Rc<Self> {
         let me = Rc::new(Floater {
             app,
             window: window.as_weak(),
             key,
             state: RefCell::new(state),
+            kind,
+            open,
+            line: RefCell::default(),
             pointer_over: Cell::default(),
             has_keyboard: Cell::default(),
             solid: Cell::default(),
@@ -143,7 +151,13 @@ impl<T: ComponentHandle + 'static> Floater<T> {
         value as i32
     }
 
+    /// Shows the window, or its line while it is put away.
     pub fn show(self: &Rc<Self>) -> Result<(), PlatformError> {
+        if self.state().mode == Mode::Edge {
+            self.hide_window()?;
+            return self.show_line();
+        }
+        self.hide_line()?;
         let Some(w) = self.window.upgrade().filter(|w| !w.window().is_visible()) else { return Ok(()) };
         let f = self.state();
         w.window().set_position(PhysicalPosition::new(f.x, f.y));
@@ -159,7 +173,72 @@ impl<T: ComponentHandle + 'static> Floater<T> {
         Ok(())
     }
 
+    pub fn put_away(self: &Rc<Self>) -> Result<(), PlatformError> {
+        self.change(|f| f.mode = Mode::Edge);
+        self.show()
+    }
+
+    /// Opens the window below its line. `width` is that of the window.
+    pub fn open_below(self: &Rc<Self>, mode: Mode, width: i32) -> Result<(), PlatformError> {
+        let line = self.line.borrow().as_ref().map(|line| {
+            let (at, size, scale) = (line.window().position(), line.window().size(), line.window().scale_factor());
+            (at.x + (size.width as i32 - (width as f32 * scale) as i32) / 2, at.y + (19.0 * scale) as i32)
+        });
+        self.change(|f| {
+            f.mode = mode;
+            (f.x, f.y) = line.unwrap_or((f.x, f.y));
+        });
+        self.show()
+    }
+
+    fn show_line(self: &Rc<Self>) -> Result<(), PlatformError> {
+        let Some(screen) = win::main_screen().filter(|_| self.line.borrow().is_none()) else { return Ok(()) };
+        let line = EdgeWindow::new()?;
+        line.set_kind(self.kind);
+        crate::tips::connect(&line);
+        let (app, open) = (self.app.clone(), self.open);
+        line.on_open(move || {
+            if let Some(app) = app.upgrade() {
+                // Closes the line, so not before its click is over.
+                app.later(open);
+            }
+        });
+        line.window().set_position(PhysicalPosition::new(screen.x, screen.y));
+        line.show()?;
+        let sixths = match self.kind {
+            LineKind::Tasks => 1,
+            LineKind::Timer => 3,
+            LineKind::Note => 5,
+        };
+        when_created(line.as_weak(), move |line, h| {
+            win::make_line(h);
+            let corner = (150.0 * line.window().scale_factor()) as i32;
+            let left = settings::line_place(screen, sixths, line.window().size().width as i32, corner);
+            line.window().set_position(PhysicalPosition::new(left, screen.y));
+            win::set_opacity(h, 0);
+        });
+        *self.line.borrow_mut() = Some(line);
+        Ok(())
+    }
+
+    pub fn set_progress(&self, progress: f32) {
+        if let Some(line) = &*self.line.borrow() {
+            line.set_progress(progress);
+        }
+    }
+
     pub fn hide(&self) -> Result<(), PlatformError> {
+        self.hide_line()?;
+        self.hide_window()
+    }
+
+    fn hide_line(&self) -> Result<(), PlatformError> {
+        let Some(line) = self.line.take() else { return Ok(()) };
+        crate::tips::hide();
+        line.hide()
+    }
+
+    fn hide_window(&self) -> Result<(), PlatformError> {
         crate::tips::hide();
         self.pointer_over.set(false);
         self.has_keyboard.set(false);

@@ -1,11 +1,11 @@
 //! Notes, and the one note that floats above other apps.
 
-use crate::app::{App, local, now_ms};
+use crate::app::{App, Gone, local, now_ms};
 use crate::floating::Floater;
-use crate::main_window::{Main, sync};
-use crate::{Data, NoteWindow, view};
+use crate::main_window::{Main, NOTES, sync};
+use crate::{Data, LineKind, NoteWindow, view};
 use tasksteady::notes;
-use tasksteady::settings;
+use tasksteady::settings::{self, Mode};
 use slint::{Global, PlatformError};
 use std::rc::Rc;
 
@@ -71,16 +71,7 @@ impl App {
     pub fn delete_note(self: &Rc<Self>, id: i64) {
         if let Some(Some(gone)) = self.check(notes::delete(&self.db, id)) {
             self.say("Note deleted");
-            self.offer_undo(gone);
-        }
-        self.show_note();
-        self.refresh_main();
-    }
-
-    pub fn undo(self: &Rc<Self>) {
-        if let Some(note) = self.deleted.take() {
-            self.check(notes::put_back(&self.db, &note));
-            self.say("The note is back");
+            self.offer(Gone::Note(gone), "Undo");
         }
         self.show_note();
         self.refresh_main();
@@ -96,9 +87,41 @@ impl App {
         self.refresh_main();
     }
 
+    /// The button on the Notes page. 0 for none.
+    pub fn float_from_page(self: &Rc<Self>, id: i64) {
+        self.float_note(id);
+        // Someone who asks for a note wants to see it, also when the last one was put away.
+        self.later(|app| app.open_note());
+    }
+
+    /// The entry in the tray menu.
+    pub fn toggle_note(self: &Rc<Self>) {
+        if self.note.borrow().is_some() {
+            return self.float_note(0);
+        }
+        match self.check(notes::last_floating(&self.db)).flatten() {
+            Some(note) => self.float_note(note.id),
+            None => {
+                self.place.tab.set(NOTES);
+                self.open_main();
+            }
+        }
+    }
+
+    /// Brings the note back from its line at the top.
+    pub fn open_note(self: &Rc<Self>) {
+        if let Some(f) = &*self.note.borrow()
+            && f.float.state().mode == Mode::Edge
+        {
+            // Width as in notes.slint.
+            self.check(f.float.open_below(Mode::Card, 270));
+        }
+    }
+
     /// Opens or closes the window to match the stored choice.
     pub fn show_note(self: &Rc<Self>) {
         let wanted = self.check(notes::floating(&self.db)).flatten();
+        self.tray.set_note_shown(wanted.is_some());
         let shown = self.note.borrow().as_ref().map(|f| f.id);
         if shown.is_some() && shown != wanted.as_ref().map(|n| n.id)
             && let Some(old) = self.note.take()
@@ -121,7 +144,7 @@ impl App {
         crate::tips::connect(&window);
         let state = settings::load_floating(&self.db, "note")?;
         window.set_transparency(state.transparency as i32);
-        let float = Floater::new(Rc::downgrade(self), &window, "note", state);
+        let float = Floater::new(Rc::downgrade(self), &window, "note", state, LineKind::Note, App::open_note);
         macro_rules! on {
             ($event:ident, |$app:ident $(, $arg:ident)*| $body:expr) => {
                 let weak = Rc::downgrade(self);
@@ -131,6 +154,11 @@ impl App {
         on!(on_typed, |app, title, text, cursor| app.note_typed(id, &title, &text, cursor));
         on!(on_joined, |app, title, text| app.note_joined(id, &title, &text));
         on!(on_unfloat, |app| app.float_note(0));
+        on!(on_to_edge, |app| app.later(|app| {
+            if let Some(f) = &*app.note.borrow() {
+                app.check(f.float.put_away());
+            }
+        }));
         on!(on_fade, |app, value, last| {
             if let Some(f) = &*app.note.borrow() {
                 f.window.set_transparency(f.float.fade(value, last));

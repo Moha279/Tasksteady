@@ -1,6 +1,6 @@
 //! Focus: the timer with its settings, today's sessions, and the hours per subject.
 
-use crate::app::{App, local, now_ms};
+use crate::app::{App, local, now_ms, state_of};
 use crate::main_window::{FOCUS, Main, sync};
 use crate::{Data, Figure, view};
 use chrono::Days;
@@ -45,7 +45,7 @@ impl App {
         let (names, choices) = view::focus_choices(db, today, &used)?;
         sync(&main.focus_on, names);
         data.set_focus_pick(view::place_of(&choices, &now).unwrap_or(0) as i32);
-        sync(&main.sessions, view::session_rows(&sessions, &choices, local));
+        sync(&main.sessions, view::session_rows(&sessions, &choices, self.running_row(), local));
         self.choices.replace(choices);
 
         let rows = view::subject_rows(db, today)?;
@@ -68,7 +68,7 @@ impl App {
         let monday = week_start(today) - Days::new(7 * back as u64);
         let minutes = subjects::week(db, list, monday)?;
         data.set_subject_bars(ModelRc::new(VecModel::from(view::bars(minutes, monday, today))));
-        data.set_subject_total(format!("Minutes per day. This week: {}", view::time_text(minutes.iter().sum())).into());
+        data.set_subject_total(format!("Hours per day. This week: {}", view::time_text(minutes.iter().sum())).into());
         let sunday = monday + Days::new(6);
         data.set_subject_week(format!("{} to {}", monday.format("%-d %b"), sunday.format("%-d %b")).into());
         data.set_earlier_week(subjects::first_day(db)?.is_some_and(|first| first < monday));
@@ -84,6 +84,12 @@ impl App {
         Ok(())
     }
 
+    /// The stored session that the clock still counts for.
+    fn running_row(&self) -> Option<i64> {
+        let timer = self.timer.borrow();
+        timer.row().filter(|_| matches!(timer.phase(), Phase::Running | Phase::Paused))
+    }
+
     /// The part of the page that changes every second.
     pub fn show_clock(&self, main: &Main) {
         if self.place.tab.get() != FOCUS {
@@ -91,14 +97,14 @@ impl App {
         }
         let data = Data::get(&main.window);
         let (now, timer) = (now_ms(), self.timer.borrow());
-        data.set_timer(self.shown_state());
-        data.set_clock(self.window.get_clock());
-        data.set_ring(view::ring(timer.progress(now)).into());
-        data.set_what(match timer.phase() {
-            Phase::Idle => "".into(),
-            _ => self.window.get_what(),
-        });
+        let (phase, seconds, part) = timer.page(now);
+        data.set_timer(state_of(phase));
+        data.set_clock(view::clock(seconds).into());
+        data.set_ring(view::ring(part).into());
         data.set_stopwatch(timer.length() == Length::Up);
+        if let Length::Down(minutes) = timer.length() {
+            data.set_length(minutes as i32);
+        }
         if let Length::Down(minutes) = timer.length()
             && data.get_length_text().trim().parse() != Ok(minutes)
         {
@@ -112,9 +118,11 @@ impl App {
     pub fn choose(self: &Rc<Self>, index: i32) {
         let Some(t) = self.choices.borrow().get(index as usize).cloned() else { return };
         self.chosen.replace(t.clone());
-        let row = self.timer.borrow().row();
-        self.timer.borrow_mut().set_target(t.clone());
-        if let Some(row) = row {
+        // A session that is over keeps its subject. The choice is for the next one.
+        if matches!(self.timer.borrow().phase(), Phase::Running | Phase::Paused) {
+            self.timer.borrow_mut().set_target(t.clone());
+        }
+        if let Some(row) = self.running_row() {
             self.check(focus::assign(&self.db, row, &t));
         }
         self.refresh();

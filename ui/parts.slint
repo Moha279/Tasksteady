@@ -471,6 +471,41 @@ export component Field inherits Rectangle {
     }
 }
 
+// A few lines of text that grow with what is typed.
+export component Memo inherits Rectangle {
+    in-out property <string> text;
+    in property <string> hint;
+    callback edited(text: string);
+    height: max(52px, input.preferred-height + 14px);
+    border-radius: 5px;
+    border-width: input.has-focus ? 2px : 1px;
+    border-color: input.has-focus ? Theme.kept : Theme.edge;
+    background: Theme.paper;
+    // It takes the keyboard once it is on screen; asking in `init` is too early.
+    start := Timer {
+        interval: 1ms;
+        running: true;
+        triggered => { start.running = false; input.focus(); }
+    }
+    if root.text == "" && input.preedit-text == "": Small { x: 9px; y: 7px; text: root.hint; }
+    input := TextInput {
+        x: 9px;
+        y: 7px;
+        width: parent.width - 18px;
+        height: parent.height - 14px;
+        text <=> root.text;
+        single-line: false;
+        wrap: word-wrap;
+        color: Theme.ink;
+        selection-background-color: Theme.kept;
+        selection-foreground-color: white;
+        font-size: 13px;
+        accessible-role: text-input;
+        accessible-label: root.hint;
+        edited => { root.edited(self.text); }
+    }
+}
+
 // One choice out of a few, all visible.
 export component Options inherits HorizontalLayout {
     in property <[string]> options;
@@ -527,6 +562,8 @@ export component Select inherits Press {
     in-out property <int> picked;
     in property <string> what;
     in property <bool> plain;
+    // A round button. It shows `what` while the first option is picked, and its list starts at the left edge.
+    in property <bool> pill;
     // The open list can be wider than the button. It ends at the same right edge.
     in property <length> list-width: root.width;
     callback chosen(index: int);
@@ -539,28 +576,30 @@ export component Select inherits Press {
     label: root.what + ": " + (root.options.length > root.picked ? root.options[root.picked] : "");
     accessible-role: combobox;
     height: 34px;
-    min-width: 80px;
-    horizontal-stretch: 1;
-    border-width: root.plain ? 0px : 1px;
+    min-width: root.pill ? 0px : 80px;
+    horizontal-stretch: root.pill ? 0 : 1;
+    radius: root.pill ? root.height / 2 : 5px;
+    border-width: root.plain || root.pill ? 0px : 1px;
     border-color: Theme.edge;
-    background: root.hover && root.plain ? Theme.tint : Theme.paper;
+    background: root.pill ? (root.hover ? Theme.tint-hover : Theme.tint) : root.hover && root.plain ? Theme.tint : Theme.paper;
     clicked => { popup.show(); }
     HorizontalLayout {
-        padding-left: root.plain ? 4px : 9px;
-        padding-right: 9px;
+        padding-left: root.pill ? 13px : root.plain ? 4px : 9px;
+        padding-right: root.pill ? 11px : 9px;
         spacing: 6px;
         cross-axis-alignment: center;
         Label {
-            text: root.options.length > root.picked ? root.options[root.picked] : "";
-            font-weight: root.plain ? 600 : 400;
+            text: root.pill && root.picked == 0 ? root.what : root.options.length > root.picked ? root.options[root.picked] : "";
+            font-size: root.pill ? 13px : 14.5px;
+            font-weight: root.plain || root.pill ? 600 : 400;
             horizontal-stretch: 1;
             min-width: 20px;
         }
-        Icon { commands: Icons.down; tint: Theme.soft; width: 11px; height: 11px; }
+        Icon { commands: Icons.down; tint: root.pill ? Theme.kept : Theme.soft; width: 11px; height: 11px; }
     }
     popup := PopupWindow {
         property <int> marked: root.picked;
-        x: root.width - root.list-width;
+        x: root.pill ? 0px : root.width - root.list-width;
         y: root.height + 2px;
         width: root.list-width;
         height: min(root.options.length * 30px, 210px) + 8px;

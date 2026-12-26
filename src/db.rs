@@ -29,6 +29,11 @@ CREATE TABLE note(id INTEGER PRIMARY KEY, text TEXT NOT NULL, changed INTEGER NO
 UPDATE session SET list_id = (SELECT list_id FROM routine WHERE id = routine_id) WHERE list_id IS NULL AND routine_id IS NOT NULL;
 PRAGMA user_version = 2;";
 
+/// A few words about a session.
+const STEP_3: &str = "
+ALTER TABLE session ADD COLUMN note TEXT NOT NULL DEFAULT '';
+PRAGMA user_version = 3;";
+
 pub struct Db {
     pub conn: Connection,
 }
@@ -87,9 +92,10 @@ fn prepare(conn: Connection) -> Result<Db> {
     conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;")?;
     let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     match version {
-        0 => conn.execute_batch(&format!("BEGIN; {TABLES} {STEP_2} COMMIT;"))?,
-        1 => conn.execute_batch(&format!("BEGIN; {STEP_2} COMMIT;"))?,
-        2 => {}
+        0 => conn.execute_batch(&format!("BEGIN; {TABLES} {STEP_2} {STEP_3} COMMIT;"))?,
+        1 => conn.execute_batch(&format!("BEGIN; {STEP_2} {STEP_3} COMMIT;"))?,
+        2 => conn.execute_batch(&format!("BEGIN; {STEP_3} COMMIT;"))?,
+        3 => {}
         _ => return Err(refused("It was made by a newer version of Tasksteady.")),
     }
     Ok(Db { conn })
@@ -200,7 +206,7 @@ mod tests {
         let db = open(&path, day(11)).unwrap();
         let version: i64 = db.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
         let wish: String = db.conn.query_row("SELECT title FROM wish", [], |r| r.get(0)).unwrap();
-        assert_eq!((version, wish.as_str()), (2, "See the northern lights"));
+        assert_eq!((version, wish.as_str()), (3, "See the northern lights"));
     }
 
     #[test]
@@ -229,6 +235,26 @@ mod tests {
             assert_eq!(lists, [Some(1), None], "sessions of a routine count for its list");
             let notes: i64 = db.conn.query_row("SELECT COUNT(*) FROM note", [], |r| r.get(0)).unwrap();
             assert_eq!(notes, 0);
+        }
+    }
+
+    #[test]
+    fn version_2_keeps_its_sessions_and_notes() {
+        let path = folder().join("tasksteady.db");
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(&format!("{TABLES} {STEP_2}")).unwrap();
+        old.execute_batch(
+            "INSERT INTO session(day, title, started, ended, seconds) VALUES('2027-02-10', 'Focus', 5, 605, 600);
+             INSERT INTO note(text, changed) VALUES('Room B 14', 9);",
+        )
+        .unwrap();
+        drop(old);
+        for _ in 0..2 {
+            let db = open(&path, day(11)).unwrap();
+            let row = |sql: &str| db.conn.query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+            let session: (i64, String) = row("SELECT seconds, note FROM session");
+            let note: (i64, String) = row("SELECT changed, text FROM note");
+            assert_eq!((session, note), ((600, String::new()), (9, "Room B 14".into())));
         }
     }
 

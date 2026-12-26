@@ -3,8 +3,8 @@
 use crate::app::App;
 use crate::floating::Floater;
 use crate::main_window::sync;
-use crate::{FormKind, PinRow, PinnedWindow, view};
-use tasksteady::settings::{self, PinnedList};
+use crate::{FormKind, LineKind, PinRow, PinnedWindow, view};
+use tasksteady::settings::{self, Mode, PinnedList};
 use tasksteady::routines;
 use slint::{PlatformError, SharedString, VecModel};
 use std::cell::RefCell;
@@ -30,6 +30,24 @@ impl App {
             _ => Some(PinnedList::Today),
         };
         self.pin(list);
+        // Someone who asks for a list wants to see it, also when the last one was put away.
+        self.later(|app| app.open_list());
+    }
+
+    /// The entry in the tray menu.
+    pub fn toggle_list(self: &Rc<Self>) {
+        let now = self.check(settings::pinned_list(&self.db)).flatten();
+        self.pin(if now.is_some() { None } else { self.check(settings::last_pinned_list(&self.db)) });
+    }
+
+    /// Brings the list back from its line at the top.
+    pub fn open_list(self: &Rc<Self>) {
+        if let Some(p) = &*self.pinned.borrow()
+            && p.float.state().mode == Mode::Edge
+        {
+            // Width as in pinned.slint.
+            self.check(p.float.open_below(Mode::Card, 300));
+        }
     }
 
     pub fn pin(self: &Rc<Self>, list: Option<PinnedList>) {
@@ -42,6 +60,7 @@ impl App {
     /// Opens or closes the window to match the stored choice.
     pub fn show_pinned(self: &Rc<Self>) {
         let wanted = self.check(settings::pinned_list(&self.db)).flatten().is_some();
+        self.tray.set_list_shown(wanted);
         if !wanted {
             if let Some(old) = self.pinned.take() {
                 self.check(old.float.hide());
@@ -63,7 +82,7 @@ impl App {
         crate::tips::connect(&window);
         let state = settings::load_floating(&self.db, "pinned")?;
         window.set_transparency(state.transparency as i32);
-        let float = Floater::new(Rc::downgrade(self), &window, "pinned", state);
+        let float = Floater::new(Rc::downgrade(self), &window, "pinned", state, LineKind::Tasks, App::open_list);
         let names = Rc::new(VecModel::default());
         let rows = Rc::new(VecModel::default());
         window.set_lists(names.clone().into());
@@ -76,6 +95,11 @@ impl App {
             };
         }
         on!(on_unpin, |app| app.pin(None));
+        on!(on_to_edge, |app| app.later(|app| {
+            if let Some(p) = &*app.pinned.borrow() {
+                app.check(p.float.put_away());
+            }
+        }));
         on!(on_pick, |app, i| {
             let list = app.pinned.borrow().as_ref().and_then(|p| p.choices.borrow().get(i as usize).copied());
             app.pin(list);

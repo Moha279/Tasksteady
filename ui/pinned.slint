@@ -36,6 +36,7 @@ export component PinnedWindow inherits Window {
 
     callback pick(index: int);
     callback unpin();
+    callback to-edge();
     callback fade(value: int, final: bool);
     callback finish-task(id: int);
     callback focus-task(id: int);
@@ -71,7 +72,7 @@ export component PinnedWindow inherits Window {
                     Press {
                         label: "List on screen: " + root.heading;
                         height: 28px;
-                        width: min(name.preferred-width + 26px, 190px);
+                        width: min(name.preferred-width + 26px, 160px);
                         accessible-expandable: true;
                         accessible-expanded: root.choosing;
                         clicked => { root.choosing = !root.choosing; }
@@ -90,7 +91,8 @@ export component PinnedWindow inherits Window {
                         changed(value, final) => { root.fade(value, final); }
                         clicked => { root.slider-open = !root.slider-open; }
                     }
-                    IconButton { icon: Icons.close; label: "Unpin"; clicked => { root.unpin(); } }
+                    IconButton { icon: Icons.edge; label: "Put away at the top"; clicked => { root.slider-open = false; root.to-edge(); } }
+                    IconButton { icon: Icons.close; label: "Close the list"; clicked => { root.unpin(); } }
                 }
             }
             if root.slider-open: HorizontalLayout {

@@ -103,7 +103,16 @@ pub enum PinnedList {
 }
 
 pub fn pinned_list(db: &Db) -> Result<Option<PinnedList>> {
-    let Some(name) = get(db, "pinned_list")? else { return Ok(None) };
+    read_list(db, "pinned_list")
+}
+
+/// The list that was on screen last. At first that is Today.
+pub fn last_pinned_list(db: &Db) -> Result<PinnedList> {
+    Ok(read_list(db, "last_list")?.unwrap_or(PinnedList::Today))
+}
+
+fn read_list(db: &Db, key: &str) -> Result<Option<PinnedList>> {
+    let Some(name) = get(db, key)? else { return Ok(None) };
     Ok(match name.as_str() {
         "" => None,
         "inbox" => Some(PinnedList::Inbox),
@@ -124,6 +133,9 @@ pub fn set_pinned_list(db: &Db, list: Option<PinnedList>) -> Result<()> {
         Some(PinnedList::Next7) => "next7".into(),
         Some(PinnedList::Own(id)) => id.to_string(),
     };
+    if list.is_some() {
+        set(db, "last_list", &name)?;
+    }
     set(db, "pinned_list", &name)
 }
 
@@ -142,6 +154,12 @@ pub fn place(saved: (i32, i32), size: (i32, i32), screens: &[Rect]) -> (i32, i32
     let screen = screens.iter().filter(|s| overlap(s) > 0).max_by_key(|s| overlap(s)).unwrap_or(main);
     let fit = |at: i32, len: i32, from: i32, room: i32| at.min(from + room - len).max(from);
     (fit(saved.0, size.0, screen.x, screen.w), fit(saved.1, size.1, screen.y, screen.h))
+}
+
+/// Left edge of a line at the top of the screen, centred on `sixths` of its width. The buttons in the corner
+/// of a maximised window stay free: they take `corner`.
+pub fn line_place(screen: Rect, sixths: i32, width: i32, corner: i32) -> i32 {
+    (screen.x + screen.w * sixths / 6 - width / 2).min(screen.x + screen.w - corner - width)
 }
 
 #[cfg(test)]
@@ -171,16 +189,18 @@ mod tests {
     #[test]
     fn pinned_list_survives_restart() {
         let db = db::open_memory();
-        assert_eq!(pinned_list(&db).unwrap(), None);
+        assert_eq!((pinned_list(&db).unwrap(), last_pinned_list(&db).unwrap()), (None, PinnedList::Today));
         let study = crate::tasks::add_list(&db, "Study").unwrap();
         for list in [PinnedList::Today, PinnedList::Inbox, PinnedList::Next7, PinnedList::Own(study)] {
             set_pinned_list(&db, Some(list)).unwrap();
             assert_eq!(pinned_list(&db).unwrap(), Some(list));
         }
+        set_pinned_list(&db, None).unwrap();
+        assert_eq!((pinned_list(&db).unwrap(), last_pinned_list(&db).unwrap()), (None, PinnedList::Own(study)));
+        set_pinned_list(&db, Some(PinnedList::Own(study))).unwrap();
         crate::tasks::delete_list(&db, study).unwrap();
         assert_eq!(pinned_list(&db).unwrap(), Some(PinnedList::Today), "a deleted list");
-        set_pinned_list(&db, None).unwrap();
-        assert_eq!(pinned_list(&db).unwrap(), None);
+        assert_eq!(last_pinned_list(&db).unwrap(), PinnedList::Today);
     }
 
     #[test]
@@ -214,6 +234,13 @@ mod tests {
     fn half_hidden_is_pulled_in() {
         assert_eq!(place((-100, 1050), (260, 90), &[MAIN, SECOND]), (0, 990));
         assert_eq!(place((3700, 5), (260, 90), &[MAIN, SECOND]), (3580, 5));
+    }
+
+    #[test]
+    fn lines_share_the_top_and_leave_the_corner_free() {
+        assert_eq!([1, 3, 5].map(|at| line_place(SECOND, at, 160, 150)), [2160, 2800, 3440]);
+        let small = Rect { x: 0, y: 0, w: 1280, h: 720 };
+        assert_eq!(line_place(small, 5, 160, 150), 970);
     }
 
     #[test]

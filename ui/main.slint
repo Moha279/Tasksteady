@@ -55,7 +55,12 @@ export component MainWindow inherits Window {
         }
         Rectangle {
             vertical-stretch: 1;
+            // With a place of its own, no page changes the size of the window.
             VerticalLayout {
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 100%;
                 padding: 20px;
                 padding-top: 16px;
                 if Data.tab == 0: Today { }
@@ -63,18 +68,18 @@ export component MainWindow inherits Window {
                 if Data.tab == 2: Routines { }
                 if Data.tab == 3: Goals { }
                 if Data.tab == 4: Home { }
-                if Data.tab == 5: Focus { }
+                if Data.tab == 5: Focus { low: root.height < 680px; }
                 if Data.tab == 6: Notes { }
             }
             if Data.message != "": Rectangle {
                 y: parent.height - self.height - 24px;
-                width: min(words.preferred-width + 32px + (Data.undo ? 60px : 0px), parent.width - 40px);
+                width: min(words.preferred-width + 32px + (Data.answer != "" ? 72px : 0px), parent.width - 40px);
                 height: 40px;
                 border-radius: 6px;
                 background: Theme.ink;
                 TouchArea { }
-                words := Label { x: 16px; width: parent.width - 32px - (Data.undo ? 60px : 0px); height: 100%; text: Data.message; color: white; accessible-role: text; accessible-label: self.text; }
-                if Data.undo: LinkButton { x: parent.width - self.width - 12px; width: self.preferred-width; y: 7px; text: "Undo"; tint: Theme.dark-bar; clicked => { Act.undo(); } }
+                words := Label { x: 16px; width: parent.width - 32px - (Data.answer != "" ? 72px : 0px); height: 100%; text: Data.message; color: white; accessible-role: text; accessible-label: self.text; }
+                if Data.answer != "": LinkButton { x: parent.width - self.width - 12px; width: self.preferred-width; y: 7px; text: Data.answer; tint: Theme.dark-bar; clicked => { Act.undo(); } }
             }
         }
     }

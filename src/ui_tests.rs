@@ -1,6 +1,7 @@
 //! Runs the real screens without a native window.
 
-use crate::{Act, Bar, Data, EdgeWindow, Figure, Form, FormKind, MainWindow, NoteRow, NoteWindow, PinnedWindow, SubjectRow, TaskRow, TimerState, TimerWindow};
+use crate::main_window::sync;
+use crate::{Act, Bar, Data, EdgeWindow, Figure, Form, FormKind, LineKind, MainWindow, NoteRow, SessionRow, NoteWindow, PinnedWindow, SubjectRow, TaskRow, TimerState, TimerWindow};
 use tasksteady::notes;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Key, Platform, PointerEventButton, WindowAdapter, WindowEvent};
@@ -154,7 +155,7 @@ fn drag(window: &MinimalSoftwareWindow, path: &[(f32, f32)]) {
 }
 
 fn timer_window() -> (TimerWindow, Rc<MinimalSoftwareWindow>, Fades) {
-    let window = headless(260, 128);
+    let window = headless(290, 128);
     let timer = TimerWindow::new().unwrap();
     let fades = Fades::default();
     let seen = fades.clone();
@@ -171,7 +172,7 @@ fn timer_window() -> (TimerWindow, Rc<MinimalSoftwareWindow>, Fades) {
 fn the_timers_slider_follows_the_mouse() {
     let (timer, window, fades) = timer_window();
     timer.set_slider_open(true);
-    drag(&window, &[(115.0, 104.0), (130.0, 104.0), (160.0, 104.0), (195.0, 104.0)]);
+    drag(&window, &[(115.0, 104.0), (130.0, 104.0), (160.0, 104.0), (225.0, 104.0)]);
     let seen = fades.borrow();
     assert!(seen.len() >= 5, "every step of the mouse counts: {seen:?}");
     assert!(seen.last().unwrap().1 && seen.last().unwrap().0 >= 75, "it ends where the mouse was let go: {seen:?}");
@@ -181,11 +182,11 @@ fn the_timers_slider_follows_the_mouse() {
 fn holding_the_timers_transparency_button_and_moving_changes_it() {
     let (timer, window, fades) = timer_window();
     timer.set_transparency(30);
-    // Idle card: play, transparency, smaller.
-    drag(&window, &[(203.0, 28.0), (215.0, 28.0), (243.0, 28.0)]);
+    // Idle card: play, transparency, smaller, put away, close.
+    drag(&window, &[(179.0, 28.0), (191.0, 28.0), (219.0, 28.0)]);
     assert_eq!(fades.borrow().last(), Some(&(50, true)), "2 pixels are 1 percent");
     assert!(!timer.get_slider_open(), "moving is not a click");
-    drag(&window, &[(203.0, 28.0)]);
+    drag(&window, &[(179.0, 28.0)]);
     assert!(timer.get_slider_open(), "a click still opens the slider");
 }
 
@@ -201,10 +202,10 @@ fn the_lists_transparency_button_and_slider_can_be_dragged() {
     });
     list.set_transparency(20);
     list.show().unwrap();
-    drag(&window, &[(247.0, 22.0), (257.0, 22.0), (287.0, 22.0)]);
+    drag(&window, &[(219.0, 22.0), (229.0, 22.0), (259.0, 22.0)]);
     assert_eq!(fades.borrow().last(), Some(&(40, true)));
     fades.borrow_mut().clear();
-    drag(&window, &[(247.0, 22.0)]);
+    drag(&window, &[(219.0, 22.0)]);
     drag(&window, &[(115.0, 52.0), (150.0, 52.0), (240.0, 52.0)]);
     let seen = fades.borrow();
     assert!(seen.len() >= 4 && seen.last().unwrap().0 >= 75, "{seen:?}");
@@ -329,8 +330,8 @@ fn copying_a_note_puts_title_and_text_on_the_clipboard() {
     note.set_note_text("oats\ntea".into());
     note.show().unwrap();
     slint::platform::update_timers_and_animations();
-    // Copy, transparency, close, from the right: 6 px, then 28 px each.
-    drag(&window, &[(194.0, 17.0)]);
+    // Copy, transparency, put away, close, from the right: 6 px, then 28 px each.
+    drag(&window, &[(167.0, 17.0)]);
     assert_eq!(*copied.borrow(), "Shop\noats\ntea");
     assert_eq!((note.get_note_title().as_str(), note.get_note_text().as_str()), ("Shop", "oats\ntea"));
 }
@@ -350,7 +351,7 @@ fn undo_is_offered_only_with_its_message() {
         *undone.borrow()
     };
     assert_eq!(click(380, 620), 0);
-    data.set_undo(true);
+    data.set_answer("Undo".into());
     screen.draw();
     assert_eq!(click(380, 530), 0, "the words stay free");
     assert!(click(530, 620) > 0, "the button is behind them");
@@ -360,7 +361,6 @@ fn undo_is_offered_only_with_its_message() {
 fn start_needs_no_choice_and_the_buttons_follow_the_timer() {
     let screen = Screen::open(5, 0);
     let data = Data::get(&screen.main);
-    data.set_length_text("25".into());
     data.set_rest(5);
     let calls = Rc::new(RefCell::new(Vec::new()));
     let act = Act::get(&screen.main);
@@ -370,25 +370,196 @@ fn start_needs_no_choice_and_the_buttons_follow_the_timer() {
     };
     act.on_play_pause(note("play"));
     act.on_stop(note("stop"));
+    act.on_reset(note("reset"));
     act.on_take_break(note("break"));
+    // The large button in the ring, then the row of small ones below it.
     let clicks = |state| {
         data.set_timer(state);
         screen.draw();
         calls.borrow_mut().clear();
-        // The row of large buttons, from left to right.
-        for x in (60..330).step_by(15) {
-            drag(&screen.window, &[(x as f32, 368.0)]);
+        for y in [261.0, 298.0] {
+            (130..245).step_by(8).for_each(|x| drag(&screen.window, &[(x as f32, y)]));
         }
         let mut seen = calls.borrow().clone();
         seen.dedup();
         seen
     };
     assert_eq!(clicks(TimerState::Idle), ["play"]);
-    assert_eq!(clicks(TimerState::Running), ["play", "stop"]);
+    assert_eq!(clicks(TimerState::Running), ["play", "reset"]);
     assert_eq!(clicks(TimerState::Offer), ["break", "stop"]);
     assert_eq!(clicks(TimerState::Break), ["stop"]);
-    data.set_rest(0);
-    assert_eq!(clicks(TimerState::Finished), ["stop"], "no break is wanted");
+    data.set_stopwatch(true);
+    assert_eq!(clicks(TimerState::Paused), ["play", "reset", "stop"], "a stopwatch can be saved");
+}
+
+#[test]
+fn the_times_open_below_the_ring_and_escape_closes_them() {
+    let screen = Screen::open(5, 0);
+    let data = Data::get(&screen.main);
+    data.set_length(55);
+    data.set_rest(5);
+    let set = Rc::new(RefCell::new(Vec::new()));
+    let seen = set.clone();
+    Act::get(&screen.main).on_set_length(move |text| seen.borrow_mut().push(text.to_string()));
+    let choices = || {
+        // Opening takes a moment.
+        std::thread::sleep(std::time::Duration::from_millis(170));
+        screen.draw();
+        set.borrow_mut().clear();
+        // Up to the field for any other number.
+        (150..262).step_by(6).for_each(|x| drag(&screen.window, &[(x as f32, 432.0)]));
+        let mut seen = set.borrow().clone();
+        seen.dedup();
+        seen
+    };
+    assert!(choices().is_empty());
+    drag(&screen.window, &[(185.0, 212.0)]);
+    assert_eq!(choices(), ["25", "45", "55"], "a click on the clock opens them");
+    screen.press(Key::Escape);
+    assert!(choices().is_empty());
+    drag(&screen.window, &[(230.0, 386.0)]);
+    data.set_timer(TimerState::Running);
+    assert!(choices().is_empty(), "the length is fixed while the clock runs");
+}
+
+#[test]
+fn the_filled_ring_covers_the_empty_one() {
+    let screen = Screen::open(5, 0);
+    let empty = || {
+        let pixels = screen.pixels.borrow();
+        let rows = (150..392).flat_map(|y| y * WIDTH + 60..y * WIDTH + 310);
+        rows.filter(|i| (pixels[*i].r, pixels[*i].g, pixels[*i].b) == (0xdb, 0xe5, 0xe5)).count()
+    };
+    let before = empty();
+    assert!(before > 4000, "{before}");
+    Data::get(&screen.main).set_ring(crate::view::ring(1.0).into());
+    screen.draw();
+    assert!(empty() * 20 < before, "{} of {before} left", empty());
+}
+
+#[test]
+fn start_closes_the_times() {
+    let screen = Screen::open(5, 0);
+    let set = Rc::new(RefCell::new(0));
+    let seen = set.clone();
+    Act::get(&screen.main).on_set_length(move |_| *seen.borrow_mut() += 1);
+    for start in [false, true] {
+        drag(&screen.window, &[(185.0, 212.0)]);
+        if start {
+            drag(&screen.window, &[(185.0, 261.0)]);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(170));
+        screen.draw();
+        set.replace(0);
+        (150..262).step_by(6).for_each(|x| drag(&screen.window, &[(x as f32, 432.0)]));
+        assert_eq!(*set.borrow() > 0, !start);
+        // Closes them again, so that the next round starts the same way.
+        if !start {
+            screen.press(Key::Escape);
+        }
+    }
+}
+
+fn sessions(screen: &Screen, ids: &[i32]) -> Rc<VecModel<SessionRow>> {
+    let rows = Rc::new(VecModel::from_iter(ids.iter().map(|id| session(*id))));
+    Data::get(&screen.main).set_sessions(rows.clone().into());
+    screen.draw();
+    rows
+}
+
+fn session(id: i32) -> SessionRow {
+    SessionRow { id, at: "12:05".into(), minutes: "25 min".into(), ..Default::default() }
+}
+
+#[test]
+fn a_session_can_be_deleted_unless_the_clock_runs_on_it() {
+    let screen = Screen::open(5, 0);
+    let rows = sessions(&screen, &[8, 7]);
+    let deleted = Rc::new(RefCell::new(Vec::new()));
+    let seen = deleted.clone();
+    Act::get(&screen.main).on_delete_session(move |id| seen.borrow_mut().push(id));
+    rows.set_row_data(0, SessionRow { running: true, ..session(8) });
+    screen.draw();
+    drag(&screen.window, &[(313.0, 455.0)]);
+    drag(&screen.window, &[(313.0, 492.0)]);
+    assert_eq!(*deleted.borrow(), [7]);
+}
+
+#[test]
+fn a_note_on_a_session_keeps_the_keyboard_when_the_next_one_begins() {
+    let screen = Screen::open(5, 0);
+    let rows = sessions(&screen, &[7, 6]);
+    let saved = Rc::new(RefCell::new(None));
+    let seen = saved.clone();
+    Act::get(&screen.main).on_session_note(move |id, text| {
+        seen.replace(Some((id, text.to_string())));
+    });
+    drag(&screen.window, &[(283.0, 455.0)]);
+    let wait = || {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        screen.draw();
+    };
+    wait();
+    type_text(&screen, "ab");
+    assert_eq!(*saved.borrow(), Some((7, "ab".into())));
+    let noted = SessionRow { note: "ab".into(), ..session(7) };
+    sync(&rows, vec![session(8), noted, session(6)]);
+    wait();
+    type_text(&screen, "c");
+    assert_eq!(*saved.borrow(), Some((7, "abc".into())));
+    let notes: Vec<_> = rows.iter().map(|row| row.note.to_string()).collect();
+    assert_eq!(notes, ["", "abc", ""]);
+}
+
+#[test]
+fn every_floating_window_can_be_put_away_and_closed() {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let note = |name: &'static str| {
+        let calls = calls.clone();
+        move || calls.borrow_mut().push(name)
+    };
+    // The last two buttons of the top row.
+    let click = |window: &MinimalSoftwareWindow, right: f32, y: f32| {
+        calls.borrow_mut().clear();
+        drag(window, &[(right - 28.0, y)]);
+        drag(window, &[(right, y)]);
+        calls.borrow().clone()
+    };
+    let (timer, window, _) = timer_window();
+    timer.on_to_edge(note("away"));
+    timer.on_put_out(note("close"));
+    assert_eq!(click(&window, 263.0, 28.0), ["away", "close"]);
+    timer.set_state(TimerState::Running);
+    assert_eq!(click(&window, 263.0, 28.0), ["away", "close"]);
+    timer.set_pill(true);
+    window.set_size(PhysicalSize::new(270, 40));
+    assert_eq!(click(&window, 249.0, 20.0), ["away", "close"]);
+    timer.hide().unwrap();
+}
+
+#[test]
+fn the_list_and_the_note_can_be_put_away_and_closed() {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let note = |name: &'static str| {
+        let calls = calls.clone();
+        move || calls.borrow_mut().push(name)
+    };
+    let window = headless(300, 200);
+    let list = PinnedWindow::new().unwrap();
+    list.on_to_edge(note("away"));
+    list.on_unpin(note("close"));
+    list.show().unwrap();
+    drag(&window, &[(247.0, 22.0)]);
+    drag(&window, &[(275.0, 22.0)]);
+    list.hide().unwrap();
+    let paper = NoteWindow::new().unwrap();
+    paper.on_to_edge(note("note away"));
+    paper.on_unfloat(note("note closed"));
+    paper.show().unwrap();
+    window.set_size(PhysicalSize::new(270, 190));
+    drag(&window, &[(225.0, 17.0)]);
+    drag(&window, &[(251.0, 17.0)]);
+    assert_eq!(*calls.borrow(), ["away", "close", "note away", "note closed"]);
 }
 
 #[test]
@@ -424,6 +595,12 @@ fn a_click_on_the_line_brings_the_timer_back() {
     drag(&window, &[(3.0, 0.0)]);
     drag(&window, &[(236.0, 6.0)]);
     assert_eq!(*clicks.borrow(), 2);
+    for kind in [LineKind::Tasks, LineKind::Note] {
+        edge.set_kind(kind);
+        window.set_size(PhysicalSize::new(160, 7));
+        drag(&window, &[(80.0, 0.0)]);
+    }
+    assert_eq!(*clicks.borrow(), 4);
 }
 
 #[test]

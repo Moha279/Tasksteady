@@ -2,6 +2,8 @@
 
 export enum Mark { kept, missed, open, planned, off }
 export enum TimerState { idle, running, paused, finished, offer, break }
+// Which window a line at the top of the screen stands for.
+export enum LineKind { timer, tasks, note }
 export enum FormKind { task, routine, book, goal, week-goal, wish, list, log-pages }
 
 export struct TaskRow { id: int, title: string, quadrant: int, due: string, late: bool, done: bool, star: bool }
@@ -18,10 +20,12 @@ export struct QuarterRow { number: int, title: string, picture: image, goals: [G
 // One row of the pinned list: a task or a routine.
 export struct PinRow { is-task: bool, task: TaskRow, routine: RoutineRow }
 
-export struct Bar { label: string, minutes: int, part: float, now: bool }
+// `hours` is the time as text: 2:05.
+export struct Bar { label: string, minutes: int, hours: string, part: float, now: bool }
 // `key` 0 is all focus time. Above that it is a list.
 export struct SubjectRow { key: int, title: string, today: string, total: string }
-export struct SessionRow { id: int, at: string, minutes: string, pick: int }
+// The clock still counts for a `running` session.
+export struct SessionRow { id: int, at: string, minutes: string, pick: int, note: string, running: bool }
 // One day of the line on Home. `at` runs from 0 to 1 across, `value` and `dot` from 0 to 1 upwards.
 export struct DayPoint { shown: bool, at: float, value: float, dot: float, words: string, day: string }
 export struct AxisMark { at: float, text: string, now: bool }
@@ -32,8 +36,8 @@ export global Data {
     // 0 Today, 1 Tasks, 2 Routines, 3 Goals, 4 Home, 5 Focus, 6 Notes. The numbers are stored, so they do not follow the order on screen.
     in-out property <int> tab: 4;
     in property <string> message;
-    // The message offers to take the last step back.
-    in property <bool> undo;
+    // The button in the message, if it has one.
+    in property <string> answer;
 
     in-out property <bool> month;
     in property <string> steady-value;
@@ -52,13 +56,13 @@ export global Data {
     in property <[Bar]> week-bars;
     in property <[Figure]> figures;
 
-    // The one timer, as the floating window shows it.
+    // The one timer. When the time is up, this page is at the break already, or idle if there is none.
     in property <TimerState> timer;
     in property <string> clock;
-    in property <string> what;
     // The part of the ring that is filled, in a box of 200 by 200.
     in property <string> ring;
     in property <bool> stopwatch;
+    in property <int> length;
     in-out property <string> length-text;
     in property <int> rest;
     in-out property <string> rest-text;
@@ -131,6 +135,8 @@ export global Act {
 
     callback play-pause();
     callback stop();
+    // Stops without saving.
+    callback reset();
     callback take-break();
     callback set-stopwatch(on: bool);
     callback set-length(text: string);
@@ -139,6 +145,8 @@ export global Act {
     // Both take a place in `Data.focus-on`.
     callback choose(index: int);
     callback assign(session: int, index: int);
+    callback session-note(session: int, text: string);
+    callback delete-session(session: int);
     callback open-subject(key: int);
     callback focus-subject(key: int);
     callback turn-week(by: int);

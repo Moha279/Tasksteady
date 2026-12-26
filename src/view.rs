@@ -413,6 +413,20 @@ pub fn time_text(minutes: u32) -> String {
     }
 }
 
+/// Hours and minutes in the narrow space above a bar: 2:05.
+fn hours(minutes: u32) -> String {
+    format!("{}:{:02}", minutes / 60, minutes % 60)
+}
+
+pub fn clock(seconds: u32) -> String {
+    format!("{:02}:{:02}", seconds / 60, seconds % 60)
+}
+
+pub fn saved_text(s: &focus::Session) -> String {
+    let time = time_text(s.seconds / 60);
+    if s.target.same_as(&Target::plain()) { format!("{time} saved") } else { format!("{time} saved to {}", s.target.title) }
+}
+
 pub fn task_target(t: &Task) -> Target {
     Target { source: Source::Task(t.id), list_id: t.list_id, title: t.title.clone() }
 }
@@ -452,13 +466,15 @@ pub fn place_of(choices: &[Target], t: &Target) -> Option<usize> {
     choices.iter().position(|c| c.same_as(t))
 }
 
-/// Newest first.
-pub fn session_rows(sessions: &[focus::Session], choices: &[Target], local: impl Fn(i64) -> NaiveDateTime) -> Vec<SessionRow> {
+/// Newest first. `running` is the one on the clock.
+pub fn session_rows(sessions: &[focus::Session], choices: &[Target], running: Option<i64>, local: impl Fn(i64) -> NaiveDateTime) -> Vec<SessionRow> {
     let row = |s: &focus::Session| SessionRow {
         id: s.row.unwrap_or_default() as i32,
         at: local(s.started).format("%H:%M").to_string().into(),
         minutes: time_text(s.seconds / 60).into(),
         pick: place_of(choices, &s.target).unwrap_or(0) as i32,
+        note: s.note.as_str().into(),
+        running: s.row == running,
     };
     sessions.iter().rev().map(row).collect()
 }
@@ -481,20 +497,21 @@ pub fn bars(minutes: [u32; 7], monday: Day, today: Day) -> Vec<Bar> {
     let most = minutes.into_iter().max().unwrap_or(0).max(60) as f32;
     let bar = |(i, minutes): (usize, u32)| {
         let day = monday + Days::new(i as u64);
-        Bar { label: day.format("%a").to_string().into(), minutes: minutes as i32, part: minutes as f32 / most, now: day == today }
+        Bar { label: day.format("%a").to_string().into(), minutes: minutes as i32, hours: hours(minutes).into(), part: minutes as f32 / most, now: day == today }
     };
     minutes.into_iter().enumerate().map(bar).collect()
 }
 
-/// The filled part of the ring, as an arc in a box of 200 by 200 that starts at the top.
+/// The filled part of the ring, as an arc in a box of 200 by 200 that starts at the top. It touches the sides of the
+/// box: Slint makes room for the thickness of the line by itself.
 pub fn ring(part: f32) -> String {
     if part <= 0.0 {
         return String::new();
     }
     // A whole circle would begin where it ends, and nothing would be drawn.
     let angle = part.min(0.9999) * std::f32::consts::TAU;
-    let (x, y) = (100.0 + 95.0 * angle.sin(), 100.0 - 95.0 * angle.cos());
-    format!("M100 5 A95 95 0 {} 1 {x:.2} {y:.2}", (part > 0.5) as u8)
+    let (x, y) = (100.0 + 100.0 * angle.sin(), 100.0 - 100.0 * angle.cos());
+    format!("M100 0 A100 100 0 {} 1 {x:.2} {y:.2}", (part > 0.5) as u8)
 }
 
 // ---- Home
@@ -844,7 +861,7 @@ mod tests {
         score::refresh_today(&db, feb(11)).unwrap();
         for minutes in [25, 30] {
             let target = focus::Target { source: focus::Source::Free, list_id: None, title: "Study".into() };
-            let s = focus::Session { row: None, target, started: 0, ended: 0, seconds: minutes * 60 };
+            let s = focus::Session { row: None, target, started: 0, ended: 0, seconds: minutes * 60, note: String::new() };
             focus::save(&db, &s, feb(11)).unwrap();
         }
         assert_eq!(day_line(&db, feb(11)).unwrap(), "Thursday, 11 February: 1 of 6 done. Focus: Study 55 min.");
@@ -872,11 +889,13 @@ mod tests {
         tasks::set_done(&db, 1, Some(feb(11))).unwrap();
         let (_, targets) = focus_choices(&db, feb(11), &[done.clone(), done.clone(), Target::plain()]).unwrap();
         assert_eq!(targets.iter().filter(|t| t.same_as(&done)).count(), 1);
-        let s = |target| focus::Session { row: Some(7), target, started: 33_000, ended: 0, seconds: 1500 };
+        let s = |target| focus::Session { row: Some(7), target, started: 33_000, ended: 0, seconds: 1500, note: String::new() };
         let local = |at| chrono::DateTime::from_timestamp(at, 0).unwrap().naive_utc();
-        let rows = session_rows(&[s(Target::plain()), s(done)], &targets, local);
+        let rows = session_rows(&[s(Target::plain()), s(done)], &targets, None, local);
         assert_eq!((rows[0].pick as usize, rows[1].pick), (targets.len() - 1, 0), "the newest is on top");
         assert_eq!((rows[0].at.as_str(), rows[0].minutes.as_str()), ("09:10", "25 min"));
+        assert_eq!(saved_text(&s(Target::plain())), "25 min saved");
+        assert!(session_rows(&[s(Target::plain())], &targets, Some(7), local)[0].running);
     }
 
     #[test]
@@ -892,8 +911,10 @@ mod tests {
         let all = bars([30, 0, 120, 0, 0, 0, 0], feb(8), feb(10));
         assert_eq!((all[0].part, all[2].part, all[2].now, all[0].label.as_str()), (0.25, 1.0, true, "Mon"));
         assert_eq!(bars([30, 0, 0, 0, 0, 0, 0], feb(8), feb(20))[0].part, 0.5, "half an hour is not a full bar");
+        assert_eq!((all[0].hours.as_str(), all[2].hours.as_str(), hours(125)), ("0:30", "2:00", "2:05".into()));
+        assert_eq!([0, 65, 6000].map(clock), ["00:00", "01:05", "100:00"]);
         assert_eq!(ring(0.0), "");
-        assert_eq!(ring(0.25), "M100 5 A95 95 0 0 1 195.00 100.00");
+        assert_eq!(ring(0.25), "M100 0 A100 100 0 0 1 200.00 100.00");
         assert!(ring(1.0).contains(" 1 1 99.9"));
     }
 
