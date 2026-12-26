@@ -8,6 +8,16 @@ Tasks, routines, goals, reading, notes and a focus timer for Windows 11. While i
 
 ![A tour: tick off two things on Home, start the timer from a task, look at Goals and Notes](docs/images/tour.gif)
 
+## What makes it different
+
+Many apps have a list, a habit tracker or a timer. In Tasksteady they work together, so you do things once and the rest follows.
+
+- **One line shows how steady you are.** Tasks and routines count together, as the share of your plan you did each day. From 80% on, it was a good day. You see the week or the month at a glance, not just a number of ticks.
+- **Your focus time ticks off your routines.** Plan "Study, 60 minutes", start the timer, and the routine fills up by itself. At 60 minutes it is done.
+- **Books are part of your day.** Type in the pages you read once. The book moves to page 268 of 352, today's reading routine fills up, and your goal "Finish Walden" moves with it.
+- **A timer that gets out of the way.** Shrink it to a thin line at the top edge of your screen. You still see the time passing. One click brings it back.
+- **Timer, list and note float where you work.** Each one stays on top of your other apps, with its own transparency.
+
 ## Light enough to leave open all day
 
 Your to-do list should not slow down your computer. Tasksteady works when you need it and rests when you don't.
