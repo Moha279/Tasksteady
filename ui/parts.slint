@@ -295,6 +295,17 @@ export component Button inherits Press {
 }
 
 // The name of a thing. Clicking it opens the form to edit it.
+// A name that cannot be clicked. It is crossed out once it is done.
+export component Name inherits Rectangle {
+    in property <string> text;
+    in property <bool> done;
+    horizontal-stretch: 1;
+    min-width: 40px;
+    preferred-width: 80px;
+    words := Label { width: 100%; text: root.text; color: root.done ? Theme.soft : Theme.ink; }
+    if root.done: Rectangle { x: 0; width: min(words.preferred-width, root.width); height: 1px; background: Theme.soft; }
+}
+
 export component NameButton inherits Press {
     in property <string> text;
     in property <bool> done;

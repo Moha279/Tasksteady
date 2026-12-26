@@ -123,7 +123,8 @@ component Paper inherits Rectangle {
 export component Notes inherits VerticalLayout {
     property <length> gap: 14px;
     property <length> card: (area.width - 2 * root.gap - 10px) / 3;
-    property <length> tall: 238px;
+    // Two rows fit into a low window.
+    property <length> tall: clamp((area.height - root.gap - 10px) / 2, 170px, 238px);
     spacing: 14px;
     HorizontalLayout {
         height: 32px;
@@ -137,7 +138,7 @@ export component Notes inherits VerticalLayout {
         changed moves => { self.content-y = Keyboard.follow(self.absolute-position, self.width, self.height, self.content-y, self.content-height); }
         vertical-stretch: 1;
         content-width: self.width - 10px;
-        content-height: max(self.height - 10px, (floor(Data.notes.length / 3) + 1) * (root.tall + root.gap));
+        content-height: max(self.height - 10px, (floor(Data.notes.length / 3) + 1) * (root.tall + root.gap) - root.gap);
         new := Press {
             x: 0;
             y: 0;
@@ -173,7 +174,9 @@ export component Notes inherits VerticalLayout {
                     NoteIcon {
                         icon: Icons.float;
                         label: Data.floating-note == note.id ? "Stop floating" : "Float above other apps";
-                        background: self.hover || Data.floating-note == note.id ? Theme.note-hover : transparent;
+                        property <bool> on: Data.floating-note == note.id;
+                        tint: self.on ? white : Theme.note-ink;
+                        background: self.on ? Theme.note-ink : self.hover ? Theme.note-hover : transparent;
                         clicked => { Act.float-note(Data.floating-note == note.id ? 0 : note.id); }
                     }
                     NoteIcon { icon: Icons.trash; label: "Delete the note"; clicked => { Act.delete-note(note.id); } }

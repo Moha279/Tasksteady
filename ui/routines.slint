@@ -12,7 +12,8 @@ component Square inherits Rectangle {
     border-width: root.mark == Mark.planned ? 1.5px : 0px;
     border-color: #c6d3d3;
     background: root.mark == Mark.kept ? Theme.kept : root.mark == Mark.missed ? Theme.missed : transparent;
-    if root.mark == Mark.kept && root.size > 20px: Path { width: 12px; height: 12px; viewbox-width: 12; viewbox-height: 12; commands: "M2 6.2 5 9l5-6"; stroke: white; stroke-width: 2px; }
+    if root.mark == Mark.kept: Path { width: root.size * 0.55; height: self.width; viewbox-width: 12; viewbox-height: 12; commands: "M2 6.2 5 9l5-6"; stroke: white; stroke-width: root.size > 20px ? 2px : 1.5px; }
+    if root.mark == Mark.missed: Rectangle { width: root.size * 0.45; height: 2px; background: Theme.late; opacity: 0.7; }
 }
 
 component Cell inherits Rectangle {
@@ -20,7 +21,7 @@ component Cell inherits Rectangle {
     in property <int> day;
     property <Mark> mark: root.line.marks[root.day];
     property <bool> now: root.day == Data.weekday;
-    width: 52px;
+    width: 48px;
     background: root.now ? #f1f6f6 : transparent;
     accessible-role: text;
     accessible-label: Data.days[root.day] + ": " + (root.mark == Mark.kept ? "kept" : root.mark == Mark.missed ? "missed" : root.mark == Mark.planned ? "planned" : root.mark == Mark.open ? "not done yet" : "day off");
@@ -99,7 +100,7 @@ export component Routines inherits HorizontalLayout {
             Rectangle { horizontal-stretch: 1; }
             for day[i] in Data.days: Small {
                 text: day;
-                width: 52px;
+                width: 48px;
                 horizontal-alignment: center;
                 color: i == Data.weekday ? Theme.ink : Theme.soft;
                 font-weight: i == Data.weekday ? 600 : 400;

@@ -105,7 +105,7 @@ component Settings inherits Rectangle {
         padding-left: 10px;
         padding-right: 8px;
         if !Data.stopwatch: Line {
-            text: "Focus";
+            text: "Focus, min";
             opacity: root.locked ? 0.5 : 1;
             for minutes in [25, 45, 55]: Choice {
                 enabled: !root.locked;
@@ -119,7 +119,7 @@ component Settings inherits Rectangle {
         }
         Line {
             property <bool> locked: Data.timer == TimerState.break;
-            text: "Break";
+            text: "Break, min";
             opacity: self.locked ? 0.5 : 1;
             for minutes in [0, 5, 10, 15]: Choice {
                 enabled: Data.timer != TimerState.break;
@@ -145,14 +145,18 @@ component SessionLine inherits VerticalLayout {
     callback toggle();
     Divider { }
     Rectangle {
-        height: 36px;
+        height: 42px;
         // Lies behind the row, so the parts in front of it take the pointer.
         over := TouchArea { }
         HorizontalLayout {
             spacing: 4px;
             cross-axis-alignment: center;
-            Small { width: 36px; text: root.entry.at; font-family: Theme.number-font; }
-            Label { width: 66px; text: root.entry.minutes; font-size: 13.5px; font-family: Theme.number-font; overflow: clip; }
+            VerticalLayout {
+                width: 64px;
+                alignment: center;
+                Label { height: 17px; text: root.entry.minutes; font-size: 13.5px; font-family: Theme.number-font; overflow: clip; }
+                Small { height: 15px; text: root.entry.at; font-size: 12px; font-family: Theme.number-font; }
+            }
             subject := Select { height: 28px; list-width: 250px; plain: true; what: "This session was for"; options: Data.focus-on; picked: root.entry.pick; chosen(i) => { Act.assign(root.entry.id, i); } }
             memo := IconButton {
                 icon: Icons.memo;
@@ -175,7 +179,7 @@ component SessionLine inherits VerticalLayout {
         }
     }
     if root.open: VerticalLayout {
-        padding-left: 40px;
+        padding-left: 68px;
         padding-bottom: 8px;
         Memo { hint: "Add a note"; text <=> root.note; edited(text) => { Act.session-note(root.entry.id, text); } }
     }
@@ -198,14 +202,15 @@ component Subject inherits HorizontalLayout {
         if self.on: Rectangle { x: 0; width: 4px; background: Theme.kept; }
         HorizontalLayout {
             padding-left: 12px;
-            padding-right: 8px;
+            // As wide as the rows that have a play button.
+            padding-right: root.entry.key == 0 ? 38px : 8px;
             spacing: 10px;
             Label { text: root.entry.title; font-size: 15px; font-weight: 600; horizontal-stretch: 1; min-width: 40px; }
             Small { text: "today " + root.entry.today; font-family: Theme.number-font; }
             Label { width: 92px; text: root.entry.total; font-family: Theme.number-font; font-weight: 600; horizontal-alignment: right; }
         }
     }
-    IconButton { icon: Icons.play; label: root.entry.key == 0 ? "Start without a subject" : "Start the timer for " + root.entry.title; clicked => { Act.focus-subject(root.entry.key); } }
+    if root.entry.key != 0: IconButton { icon: Icons.play; label: "Start the timer for " + root.entry.title; clicked => { Act.focus-subject(root.entry.key); } }
 }
 
 export component Focus inherits HorizontalLayout {
@@ -233,7 +238,7 @@ export component Focus inherits HorizontalLayout {
                 padding: 14px;
                 padding-left: 16px;
                 padding-right: 16px;
-                Switch { options: ["Pomodoro", "Stopwatch"]; picked: Data.stopwatch ? 1 : 0; size: 30px; opacity: root.locked || Data.timer == TimerState.break ? 0.5 : 1; chosen(i) => { Act.set-stopwatch(i == 1); } }
+                Switch { options: ["Pomodoro", "Stopwatch"]; picked: Data.stopwatch ? 1 : 0; size: 30px; opacity: root.locked || Data.timer == TimerState.break ? 0.65 : 1; chosen(i) => { Act.set-stopwatch(i == 1); } }
                 Rectangle { height: 12px; }
                 HorizontalLayout {
                     alignment: center;
@@ -332,9 +337,9 @@ export component Focus inherits HorizontalLayout {
                 spacing: 4px;
                 cross-axis-alignment: center;
                 Small { text: Data.subject-total; horizontal-stretch: 1; }
-                IconButton { icon: Icons.back; label: "Week before"; enabled: Data.earlier-week; opacity: Data.earlier-week ? 1 : 0; clicked => { Act.turn-week(1); } }
+                IconButton { icon: Icons.back; label: "Week before"; enabled: Data.earlier-week; opacity: Data.earlier-week ? 1 : 0.3; clicked => { Act.turn-week(1); } }
                 Small { text: Data.subject-week; width: 170px; horizontal-alignment: center; }
-                IconButton { icon: Icons.next; label: "Week after"; enabled: Data.later-week; opacity: Data.later-week ? 1 : 0; clicked => { Act.turn-week(-1); } }
+                IconButton { icon: Icons.next; label: "Week after"; enabled: Data.later-week; opacity: Data.later-week ? 1 : 0.3; clicked => { Act.turn-week(-1); } }
             }
             Bars { bars: Data.subject-bars; numbers: true; vertical-stretch: 1; }
         }

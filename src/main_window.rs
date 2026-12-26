@@ -258,7 +258,10 @@ impl App {
                 marked.extend(picked.map(|day| (day, [0xb2, 0x73, 0x00])));
                 view::paint(q, &cells, &marked, main.window.window().scale_factor())
             };
+            let (second, third) = if i == 0 { (0, 0) } else { view::month_columns(q) };
             rows.push(QuarterRow {
+                second,
+                third,
                 number: i as i32,
                 title: q.label().into(),
                 picture,
@@ -268,6 +271,8 @@ impl App {
             });
             sync(model, goals);
         }
+        // Quarters that are over come last, so the running one is in sight. An earlier year keeps its order.
+        rows.sort_by_key(|row| year == today.year() && row.number > 0 && !row.open);
         sync(&main.quarters, rows);
         Ok(())
     }

@@ -121,7 +121,10 @@ export component Home inherits VerticalLayout {
                     Label { text: Data.plan-words; horizontal-stretch: 1; min-width: 40px; }
                 }
                 if Data.plan.length == 0: Nothing { text: "Star a task or add a routine, and it shows here."; vertical-stretch: 1; }
-                if Data.plan.length > 0: ListView {
+                // Only whole rows show; the others scroll.
+                if Data.plan.length > 0: Rectangle { vertical-stretch: 1; ListView {
+                    y: 0;
+                    height: max(1, floor(parent.height / 34px)) * 34px;
                     property <int> moves: Keyboard.moves;
                     changed moves => { self.content-y = Keyboard.follow(self.absolute-position, self.width, self.height, self.content-y, self.content-height); }
                     for entry in Data.plan: HorizontalLayout {
@@ -135,18 +138,19 @@ export component Home inherits VerticalLayout {
                             entry: entry.routine;
                             editable: false;
                             headings: false;
+                            tall: 33px;
                             tick(on) => { Act.tick-routine(entry.routine.id, on); }
                             start => { Act.focus-routine(entry.routine.id); }
                             log => { Act.add(FormKind.log-pages, entry.routine.book); }
                         }
                     }
-                }
+                } }
             }
             Panel {
                 height: 164px;
                 heading: "Focus this week";
                 note: Data.week-focus;
-                Bars { bars: Data.week-bars; vertical-stretch: 1; }
+                Bars { bars: Data.week-bars; numbers: true; vertical-stretch: 1; }
             }
         }
     }

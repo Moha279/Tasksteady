@@ -1,7 +1,7 @@
 import { ListView } from "std-widgets.slint";
 import { Theme, Icons } from "theme.slint";
 import { TaskRow, RoutineRow, PinRow } from "data.slint";
-import { Keyboard, Press, Label, Small, Nothing, Divider, Icon, IconButton, FadeButton, CheckBox, TransparencySlider } from "parts.slint";
+import { Name, Keyboard, Press, Label, Small, Nothing, Divider, Icon, IconButton, FadeButton, CheckBox, TransparencySlider } from "parts.slint";
 import { RoutineLine } from "today.slint";
 
 export component PinnedTask inherits VerticalLayout {
@@ -15,7 +15,7 @@ export component PinnedTask inherits VerticalLayout {
         spacing: 8px;
         cross-axis-alignment: center;
         CheckBox { tint: Theme.quadrant[root.task.quadrant]; checked: root.task.done; label: root.task.title; clicked => { root.finish(); } }
-        Label { text: root.task.title; horizontal-stretch: 1; min-width: 40px; preferred-width: 80px; }
+        Name { text: root.task.title; done: root.task.done; }
         IconButton { icon: Icons.play; label: "Focus on " + root.task.title; clicked => { root.start(); } }
     }
 }

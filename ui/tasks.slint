@@ -91,9 +91,10 @@ export component Tasks inherits HorizontalLayout {
                     if Data.list != -3: NameButton { text: task.title; done: task.done; clicked => { Act.edit(FormKind.task, task.id); } }
                     if Data.list == -3: Label { text: task.title; horizontal-stretch: 1; min-width: 40px; }
                     Small { text: task.due; color: task.late && !task.done ? Theme.late : Theme.soft; }
-                    Small { text: Data.priorities[task.quadrant - 1]; width: 138px; }
+                    Rectangle { width: 2px; }
+                    Small { text: task.quadrant == 4 ? "" : Data.priorities[task.quadrant - 1]; width: 138px; }
                     if root.open: IconButton { icon: Icons.play; label: "Focus on " + task.title; clicked => { Act.focus-task(task.id); } }
-                    if root.open: StarButton { on: task.star; label: "Do " + task.title + " today"; clicked => { Act.star(task.id, !task.star); } }
+                    if root.open: StarButton { on: task.star; label: task.star ? "Take " + task.title + " out of today's plan" : "Put " + task.title + " into today's plan"; clicked => { Act.star(task.id, !task.star); } }
                     if Data.list == -3: LinkButton { text: "Restore"; clicked => { Act.restore(task.id); } }
                 }
             }

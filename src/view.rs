@@ -49,13 +49,15 @@ pub fn day_text(day: Day, today: Day) -> String {
 }
 
 fn task_row(t: &Task, today: Day) -> TaskRow {
+    let done = t.done_day.is_some();
+    let due = |d| if d < today && !done { format!("Overdue, {}", day_text(d, today)) } else { day_text(d, today) };
     TaskRow {
         id: t.id as i32,
         title: (&t.title).into(),
         quadrant: t.quadrant as i32,
-        due: t.due.map(|d| day_text(d, today)).unwrap_or_default().into(),
+        due: t.due.map(due).unwrap_or_default().into(),
         late: t.due.is_some_and(|d| d < today),
-        done: t.done_day.is_some(),
+        done,
         star: t.star,
     }
 }
@@ -333,6 +335,16 @@ pub fn day_at(q: Quarter, column: i32, row: i32) -> Option<Day> {
     ((0..7).contains(&row) && day <= q.last_day()).then_some(day)
 }
 
+/// The columns in which the second and the third month of a quarter begin.
+pub fn month_columns(q: Quarter) -> (i32, i32) {
+    let first = q.first_day();
+    let column = |months| {
+        let day = first + chrono::Months::new(months);
+        ((day - first).num_days() as i32 + weekday(first)) / 7
+    };
+    (column(1), column(2))
+}
+
 /// Draws the squares: 11 units per square including its gap, 14 columns by 7 rows.
 /// One picture costs far less memory than 90 elements per quarter.
 pub fn paint(q: Quarter, cells: &[Cell], marked: &[(Day, [u8; 3])], scale: f32) -> Image {
@@ -358,8 +370,8 @@ pub fn paint(q: Quarter, cells: &[Cell], marked: &[(Day, [u8; 3])], scale: f32) 
                 fill(x, y, size, size, [0xcd, 0xd8, 0xd8]);
                 PAPER
             }
-            Cell::Empty => [0xf3, 0xf6, 0xf6],
-            Cell::Band(0) => [0xdb, 0xe5, 0xe5],
+            Cell::Empty => [0xe6, 0xec, 0xec],
+            Cell::Band(0) => [0xd0, 0xdd, 0xdd],
             Cell::Band(1) => [0xb3, 0xcf, 0xcf],
             Cell::Band(2) => [0x5e, 0x9a, 0x9b],
             Cell::Band(_) => [0x0e, 0x5a, 0x5e],
@@ -439,7 +451,7 @@ pub fn routine_target(r: &Routine) -> Target {
 
 fn choice_text(t: &Target) -> String {
     match t.source {
-        Source::Free if t.list_id.is_none() => "Nothing in particular".into(),
+        Source::Free if t.list_id.is_none() => "No subject".into(),
         Source::Free => t.title.clone(),
         Source::Routine(_) => format!("Routine: {}", t.title),
         Source::Task(_) => format!("Task: {}", t.title),
@@ -683,6 +695,23 @@ mod tests {
         assert_eq!(text(Day::from_ymd_opt(2027, 3, 3).unwrap()), "3 Mar");
         assert_eq!(text(Day::from_ymd_opt(2028, 3, 3).unwrap()), "3 Mar 2028");
         assert_eq!(text(feb(9)), "9 Feb");
+        let mut task = Task { due: Some(feb(9)), ..sample_task() };
+        assert_eq!(task_row(&task, feb(11)).due, "Overdue, 9 Feb");
+        task.done_day = Some(feb(10));
+        assert_eq!(task_row(&task, feb(11)).due, "9 Feb", "nothing is late once it is done");
+    }
+
+    fn sample_task() -> Task {
+        let db = open_memory();
+        tasks::add(&db, &tasks::TaskInput { title: "A".into(), quadrant: 1, due: None, list_id: None, goal_id: None }).unwrap();
+        tasks::in_list(&db, &ListRef::Inbox, feb(11)).unwrap().remove(0)
+    }
+
+    #[test]
+    fn months_begin_above_their_first_day() {
+        // October 2026 begins on a Thursday, November on a Sunday, December on a Tuesday.
+        assert_eq!(month_columns(Quarter { year: 2026, q: 4 }), (4, 9));
+        assert_eq!(day_at(Quarter { year: 2026, q: 4 }, 9, 1), Day::from_ymd_opt(2026, 12, 1));
     }
 
     /// A small day: every kind of routine, and a task in each box.
@@ -874,7 +903,7 @@ mod tests {
         let db = sample();
         routines::ensure_day(&db, feb(11)).unwrap();
         let (names, targets) = focus_choices(&db, feb(11), &[]).unwrap();
-        assert_eq!(names[..3], ["Nothing in particular", "Study", "Routine: Study"]);
+        assert_eq!(names[..3], ["No subject", "Study", "Routine: Study"]);
         assert!(names.len() > 3 && names[3..].iter().all(|n| n.starts_with("Task: ")));
         assert!(!names.iter().any(|n| n.contains("Exercise")), "only a routine in minutes can take the time");
         assert_eq!(targets.len(), names.len());

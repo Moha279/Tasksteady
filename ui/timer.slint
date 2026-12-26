@@ -95,7 +95,7 @@ export component TimerWindow inherits Window {
                     clicked => { if (root.state == TimerState.break) { root.stop(); } else { root.play-pause(); } }
                 }
             }
-            if !root.over: VerticalLayout { alignment: center; DarkIcon { icon: Icons.card; label: "Bigger"; clicked => { root.set-pill(false); } } }
+            if !root.over: VerticalLayout { alignment: center; DarkIcon { icon: Icons.grow; label: "Bigger"; clicked => { root.set-pill(false); } } }
             if !root.over: VerticalLayout { alignment: center; DarkIcon { icon: Icons.edge; label: "Put away at the top"; clicked => { root.to-edge(); } } }
             VerticalLayout { alignment: center; DarkIcon { icon: Icons.close; label: "Close. The timer keeps running"; clicked => { root.put-out(); } } }
         }

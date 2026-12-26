@@ -106,9 +106,10 @@ export component Goals inherits HorizontalLayout {
                 padding-right: 10px;
                 cross-axis-alignment: center;
                 HeadMark { }
+                Rectangle { width: 0px; }
                 Label { text: Data.year; font-size: 17px; font-weight: 700; overflow: clip; }
-                if Data.earlier: IconButton { icon: Icons.back; label: "Earlier year"; clicked => { Act.turn-year(-1); } }
-                if Data.later: IconButton { icon: Icons.next; label: "Later year"; clicked => { Act.turn-year(1); } }
+                IconButton { icon: Icons.back; label: "Earlier year"; enabled: Data.earlier; opacity: Data.earlier ? 1 : 0.3; clicked => { Act.turn-year(-1); } }
+                IconButton { icon: Icons.next; label: "Later year"; enabled: Data.later; opacity: Data.later ? 1 : 0.3; clicked => { Act.turn-year(1); } }
                 Rectangle { horizontal-stretch: 1; }
                 Small { text: Data.totals; }
             }
@@ -128,6 +129,10 @@ export component Goals inherits HorizontalLayout {
                                 alignment: start;
                                 spacing: 6px;
                                 Label { text: quarter.title; font-size: 15px; color: quarter.current ? Theme.kept : Theme.ink; font-weight: quarter.current ? 700 : 600; }
+                                if quarter.number > 0: Rectangle {
+                                    height: 15px;
+                                    for column[i] in [0, quarter.second, quarter.third]: Small { x: column * 11px; text: Data.months[quarter.number * 3 - 3 + i]; }
+                                }
                                 if quarter.number > 0: HorizontalLayout { alignment: start; DaySquares { quarter: quarter; } }
                             }
                             VerticalLayout {

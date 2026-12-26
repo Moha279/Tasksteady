@@ -15,7 +15,8 @@ export struct ListRow { key: int, title: string, heading: string, folded: bool, 
 export struct CheckRow { id: int, title: string, done: bool }
 export struct GoalRow { id: int, title: string, done: bool, bar: bool, value: float, note: string, move: string }
 // `number` 0 is the whole year. It has no picture.
-export struct QuarterRow { number: int, title: string, picture: image, goals: [GoalRow], current: bool, open: bool }
+// `second` and `third`: the columns in which these months begin.
+export struct QuarterRow { number: int, title: string, picture: image, goals: [GoalRow], current: bool, open: bool, second: int, third: int }
 
 // One row of the pinned list: a task or a routine.
 export struct PinRow { is-task: bool, task: TaskRow, routine: RoutineRow }
@@ -113,6 +114,7 @@ export global Data {
     in property <[QuarterRow]> quarters;
 
     out property <[string]> priorities: ["Urgent and important", "Important, not urgent", "Urgent, not important", "Neither"];
+    out property <[string]> months: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     out property <[string]> days: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 }
 

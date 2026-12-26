@@ -1,7 +1,7 @@
 import { ListView } from "std-widgets.slint";
 import { Theme, Icons } from "theme.slint";
 import { Data, Act, FormKind, TaskRow, RoutineRow } from "data.slint";
-import { Keyboard, GroupHead, Label, Small, Panel, Nothing, Divider, IconButton, StarButton, CheckBox, NameButton, LinkButton, ProgressLine } from "parts.slint";
+import { Keyboard, GroupHead, Label, Small, Panel, Nothing, Divider, IconButton, StarButton, CheckBox, Name, NameButton, LinkButton, ProgressLine } from "parts.slint";
 
 // Shows whether a minutes or pages routine has reached its target. It ticks itself.
 export component AutoMark inherits Rectangle {
@@ -10,7 +10,7 @@ export component AutoMark inherits Rectangle {
     height: 19px;
     border-radius: 5px;
     border-width: root.done ? 0px : 2px;
-    border-color: Theme.kept-1;
+    border-color: Theme.kept-2;
     background: root.done ? Theme.kept : transparent;
     accessible-role: image;
     accessible-label: root.done ? "Done" : "Not done yet. It ticks itself at the target.";
@@ -21,6 +21,7 @@ export component RoutineLine inherits VerticalLayout {
     in property <RoutineRow> entry;
     in property <bool> editable: true;
     in property <bool> headings: true;
+    in property <length> tall: 37px;
     callback tick(on: bool);
     callback start();
     callback log();
@@ -32,13 +33,13 @@ export component RoutineLine inherits VerticalLayout {
     }
     if !root.headings || root.entry.heading == "": Divider { }
     if root.entry.title != "": HorizontalLayout {
-        height: 37px;
+        height: root.tall;
         spacing: 7px;
         cross-axis-alignment: center;
         if root.entry.kind == 0: CheckBox { checked: root.entry.done; label: root.entry.title; clicked => { root.tick(!root.entry.done); } }
         if root.entry.kind != 0: AutoMark { done: root.entry.done; }
         if root.editable: NameButton { text: root.entry.title; done: root.entry.done; clicked => { root.edit(); } }
-        if !root.editable: Label { text: root.entry.title; horizontal-stretch: 1; min-width: 40px; }
+        if !root.editable: Name { text: root.entry.title; done: root.entry.done; }
         if root.entry.kind != 0: Small {
             text: root.entry.amount + " / " + root.entry.target + (root.entry.kind == 1 ? " min" : " pages");
             font-family: Theme.number-font;
@@ -83,7 +84,7 @@ component MatrixRow inherits VerticalLayout {
                 opacity: root.task.star || self.has-keyboard || over.has-hover || self.hover || tick.hover || name.hover || star.hover ? 1 : 0;
                 clicked => { Act.focus-task(root.task.id); }
             }
-            star := StarButton { on: root.task.star; label: "Do " + root.task.title + " today"; clicked => { Act.star(root.task.id, !root.task.star); } }
+            star := StarButton { on: root.task.star; label: root.task.star ? "Take " + root.task.title + " out of today's plan" : "Put " + root.task.title + " into today's plan"; clicked => { Act.star(root.task.id, !root.task.star); } }
         }
         over := TouchArea { z: -1; }
     }
@@ -137,7 +138,7 @@ export component Today inherits VerticalLayout {
         LinkButton { text: Data.pinned == -9 ? "Unpin" : "Pin on screen"; clicked => { Act.pin(-9); } }
         Rectangle { horizontal-stretch: 1; }
         ProgressLine { width: 150px; height: 7px; background: #cbd8d8; value: Data.planned == 0 ? 0 : Data.kept / Data.planned; }
-        Label { text: Data.kept + " of " + Data.planned + " done"; overflow: clip; accessible-role: text; accessible-label: self.text; }
+        Label { text: "Today's plan: " + Data.kept + " of " + Data.planned + " done"; overflow: clip; accessible-role: text; accessible-label: self.text; }
     }
     HorizontalLayout {
         spacing: 14px;
