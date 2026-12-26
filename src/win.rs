@@ -47,13 +47,16 @@ fn float(h: HWND, bits: WINDOW_EX_STYLE, corners: DWM_WINDOW_CORNER_PREFERENCE) 
 /// winit rewrites the whole style when a window changes size. This keeps our bits in it.
 /// `WS_EX_APPWINDOW` has to go: with it, the window stays behind on its own virtual desktop.
 unsafe extern "system" fn keep_style(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, bits: usize) -> LRESULT {
-    if msg == WM_STYLECHANGING && w.0 as i32 == GWL_EXSTYLE.0 {
+    if msg == WM_DISPLAYCHANGE {
+        crate::app::App::from_thread(crate::app::App::screens_changed);
+    }
+    if msg == WM_STYLECHANGING && l.0 != 0 && w.0 as i32 == GWL_EXSTYLE.0 {
         let style = unsafe { &mut (*(l.0 as *mut STYLESTRUCT)).styleNew };
         *style = (*style | bits as u32) & !WS_EX_APPWINDOW.0;
         return LRESULT(0);
     }
     // The line is the only window with this bit. It has no frame at all.
-    if msg == WM_STYLECHANGING && w.0 as i32 == GWL_STYLE.0 && bits as u32 & WS_EX_NOACTIVATE.0 != 0 {
+    if msg == WM_STYLECHANGING && l.0 != 0 && w.0 as i32 == GWL_STYLE.0 && bits as u32 & WS_EX_NOACTIVATE.0 != 0 {
         let style = unsafe { &mut (*(l.0 as *mut STYLESTRUCT)).styleNew };
         *style = *style & WS_VISIBLE.0 | WS_POPUP.0;
         return LRESULT(0);
@@ -181,15 +184,7 @@ pub fn hide_tip() {
 
 /// Work areas (without the taskbar) in physical pixels, main screen first.
 pub fn screens() -> Vec<Rect> {
-    collect_screens(|info| info.rcWork)
-}
 
-/// The whole main screen, taskbar included.
-pub fn main_screen() -> Option<Rect> {
-    collect_screens(|info| info.rcMonitor).into_iter().next()
-}
-
-fn collect_screens(area: fn(&MONITORINFO) -> RECT) -> Vec<Rect> {
     unsafe extern "system" fn add(m: HMONITOR, _: HDC, _: *mut RECT, list: LPARAM) -> BOOL {
         let list = unsafe { &mut *(list.0 as *mut Vec<MONITORINFO>) };
         list.extend(screen(m));
@@ -198,7 +193,7 @@ fn collect_screens(area: fn(&MONITORINFO) -> RECT) -> Vec<Rect> {
     let mut found: Vec<MONITORINFO> = Vec::new();
     let _ = unsafe { EnumDisplayMonitors(None, None, Some(add), LPARAM(&mut found as *mut _ as isize)) };
     found.sort_by_key(|i| i.dwFlags & MONITORINFOF_PRIMARY == 0);
-    found.iter().map(|i| to_rect(area(i))).collect()
+    found.iter().map(|i| to_rect(i.rcWork)).collect()
 }
 
 fn screen(m: HMONITOR) -> Option<MONITORINFO> {
@@ -229,7 +224,9 @@ pub fn register_hotkey(on_press: impl Fn() + Send + 'static) -> bool {
 /// True for the first program that uses `name`. A later one wakes the first, which then calls `on_second`.
 pub fn claim_single_instance(name: &str, on_second: impl Fn() + Send + 'static) -> bool {
     unsafe {
-        let Ok(event) = CreateEventW(None, false, false, &HSTRING::from(format!("Local\\{name}"))) else { return true };
+        // Kept in a variable: freeing it could change what `GetLastError` says.
+        let full = HSTRING::from(format!("Local\\{name}"));
+        let Ok(event) = CreateEventW(None, false, false, &full) else { return true };
         if GetLastError() == ERROR_ALREADY_EXISTS {
             // The user started this program, so it may let the first one come to the front.
             let _ = AllowSetForegroundWindow(ASFW_ANY);
@@ -243,6 +240,23 @@ pub fn claim_single_instance(name: &str, on_second: impl Fn() + Send + 'static) 
             }
         });
         true
+    }
+}
+
+/// Calls `on_quit` when the installer asks this copy to close before it replaces the file. It finds the copy
+/// by the path of the program, see tools/installer.iss.
+pub fn on_quit_request(on_quit: impl Fn() + Send + 'static) {
+    let Ok(exe) = std::env::current_exe() else { return };
+    let name = exe.display().to_string().to_lowercase().replace('\\', "|");
+    let name = HSTRING::from(format!("Local\\Tasksteady quit {name}"));
+    unsafe {
+        let Ok(event) = CreateEventW(None, false, false, &name) else { return };
+        let event = event.0 as isize;
+        std::thread::spawn(move || {
+            if WaitForSingleObject(HANDLE(event as *mut _), INFINITE) == WAIT_OBJECT_0 {
+                on_quit();
+            }
+        });
     }
 }
 

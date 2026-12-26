@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 pub type Day = chrono::NaiveDate;
 
 const COPIES: usize = 7;
+const VERSION: i64 = 3;
 
 // AUTOINCREMENT: settings and the running timer remember lists and routines by id, so ids are not used twice.
 const TABLES: &str = "
@@ -36,6 +37,8 @@ PRAGMA user_version = 3;";
 
 pub struct Db {
     pub conn: Connection,
+    /// Why the start could not make its copy, to be told once.
+    pub copy_error: Option<String>,
 }
 
 #[derive(Debug)]
@@ -59,7 +62,7 @@ pub fn default_path() -> PathBuf {
 pub fn open(path: &Path, today: Day) -> Result<Db, OpenError> {
     let folder = path.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(folder).map_err(OpenError::Io)?;
-    let damaged = |detail: String| OpenError::Unreadable { newest_copy: copies(path).pop(), detail };
+    let damaged = |detail: String| OpenError::Unreadable { newest_copy: newest_copy(path, today), detail };
     let failed = |e: rusqlite::Error| match e.sqlite_error_code() {
         Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt) => damaged(e.to_string()),
         _ => OpenError::Io(std::io::Error::other(e)),
@@ -76,12 +79,33 @@ pub fn open(path: &Path, today: Day) -> Result<Db, OpenError> {
     if check != "ok" {
         return Err(damaged(check));
     }
-    let db = prepare(conn).map_err(failed)?;
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(failed)?;
+    // Before an upgrade changes anything, and also when today has a copy already.
+    let before = if (1..VERSION).contains(&version) { copy_now(&conn, path, today).err() } else { None };
+    let mut db = prepare(conn).map_err(failed)?;
     // A failed copy (full disk) must not keep the user out of their data.
-    if let Err(e) = daily_copy(&db, path, today) {
-        eprintln!("daily copy failed: {e}");
-    }
+    db.copy_error = before.or(daily_copy(&db, path, today).err()).map(|e| e.to_string());
     Ok(db)
+}
+
+/// The copy to offer when the data cannot be read. One from a day the clock had wrong comes last.
+pub fn newest_copy(path: &Path, today: Day) -> Option<PathBuf> {
+    let mut all = copies(path);
+    let limit = copy_path(path, today);
+    let past = all.iter().rposition(|p| *p <= limit);
+    past.map(|i| all.swap_remove(i)).or_else(|| all.pop())
+}
+
+/// One name for one data file, however its path was written. Short, because Windows limits names.
+pub fn instance_name(path: &Path) -> String {
+    let full = std::path::absolute(path).unwrap_or_else(|_| path.into());
+    let full = match (full.parent().and_then(|p| fs::canonicalize(p).ok()), full.file_name()) {
+        (Some(folder), Some(name)) => folder.join(name),
+        _ => full,
+    };
+    // FNV-1a: the same in every build, so an old and a new copy of the app still find each other.
+    let hash = full.to_string_lossy().to_lowercase().bytes().fold(0xcbf29ce484222325_u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
+    format!("Tasksteady {hash:016x}")
 }
 
 pub fn open_memory() -> Db {
@@ -95,26 +119,38 @@ fn prepare(conn: Connection) -> Result<Db> {
         0 => conn.execute_batch(&format!("BEGIN; {TABLES} {STEP_2} {STEP_3} COMMIT;"))?,
         1 => conn.execute_batch(&format!("BEGIN; {STEP_2} {STEP_3} COMMIT;"))?,
         2 => conn.execute_batch(&format!("BEGIN; {STEP_3} COMMIT;"))?,
-        3 => {}
+        VERSION => {}
         _ => return Err(refused("It was made by a newer version of Tasksteady.")),
     }
-    Ok(Db { conn })
+    // Not a step of its own: it changes no data, and an older version can still open the file.
+    conn.execute_batch("CREATE INDEX IF NOT EXISTS session_day ON session(day);")?;
+    Ok(Db { conn, copy_error: None })
 }
 
 /// Copies the database to `backups` once per day and keeps the newest seven copies.
 pub fn daily_copy(db: &Db, path: &Path, today: Day) -> std::io::Result<()> {
-    let folder = path.parent().unwrap_or(Path::new("."));
-    let backups = folder.join("backups");
-    let copy = backups.join(format!("{}-{today}.db", name_of(path)));
-    if copy.exists() {
+    if copy_path(path, today).exists() {
         return Ok(());
     }
+    copy_now(&db.conn, path, today)
+}
+
+fn copy_path(path: &Path, day: Day) -> PathBuf {
+    let folder = path.parent().unwrap_or(Path::new("."));
+    folder.join("backups").join(format!("{}-{day}.db", name_of(path)))
+}
+
+/// Writes today's copy, over one that is there.
+fn copy_now(conn: &Connection, path: &Path, today: Day) -> std::io::Result<()> {
+    let folder = path.parent().unwrap_or(Path::new("."));
+    let backups = folder.join("backups");
+    let copy = copy_path(path, today);
     fs::create_dir_all(&backups)?;
     let unfinished = backups.join("unfinished.tmp");
     if unfinished.exists() {
         fs::remove_file(&unfinished)?;
     }
-    db.conn.execute("VACUUM INTO ?1", [unfinished.to_string_lossy()]).map_err(std::io::Error::other)?;
+    conn.execute("VACUUM INTO ?1", [unfinished.to_string_lossy()]).map_err(std::io::Error::other)?;
     fs::rename(&unfinished, &copy)?;
     let all = copies(path);
     for old in &all[..all.len().saturating_sub(COPIES)] {
@@ -151,7 +187,7 @@ pub fn restore(path: &Path, copy: &Path) -> std::io::Result<()> {
     let folder = path.parent().unwrap_or(Path::new("."));
     let incoming = folder.join("tasksteady-restoring.tmp");
     fs::copy(copy, &incoming)?;
-    let kept = (1..).map(|n| folder.join(format!("tasksteady-damaged-{n}.db"))).find(|p| !p.exists()).unwrap();
+    let kept = (1..).map(|n| folder.join(format!("tasksteady-damaged-{n}.db"))).find(|p| ["", "-wal", "-shm"].iter().all(|s| !with_suffix(p, s).exists())).unwrap();
     // The -wal and -shm files belong to the damaged database and would spoil the restored one.
     for suffix in ["-wal", "-shm", ""] {
         let from = with_suffix(path, suffix);
@@ -323,6 +359,59 @@ mod tests {
         let other = dir.join("try.db");
         drop(open(&other, day(10)).unwrap());
         assert_eq!(copies(&dir), ["tasksteady-2027-02-10.db", "try-2027-02-10.db"]);
+    }
+
+    fn version_of(file: &Path) -> i64 {
+        Connection::open(file).unwrap().query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn an_upgrade_is_copied_before_it_happens() {
+        let dir = folder();
+        let path = dir.join("tasksteady.db");
+        Connection::open(&path).unwrap().execute_batch(&format!("{TABLES} {STEP_2}")).unwrap();
+        // Today's copy of an earlier start must give way to the state right before the upgrade.
+        fs::create_dir_all(dir.join("backups")).unwrap();
+        fs::write(dir.join("backups/tasksteady-2027-02-11.db"), b"older").unwrap();
+        drop(open(&path, day(11)).unwrap());
+        assert_eq!(version_of(&dir.join("backups/tasksteady-2027-02-11.db")), 2);
+        assert_eq!(version_of(&path), 3);
+    }
+
+    #[test]
+    fn a_copy_from_the_future_is_not_offered_first() {
+        let dir = folder();
+        let path = dir.join("tasksteady.db");
+        drop(open(&path, day(10)).unwrap());
+        drop(open(&path, day(25)).unwrap());
+        fs::write(&path, b"not a database").unwrap();
+        match open(&path, day(11)) {
+            Err(OpenError::Unreadable { newest_copy, .. }) => {
+                assert_eq!(newest_copy, Some(dir.join("backups/tasksteady-2027-02-10.db")))
+            }
+            _ => panic!("a damaged file must be reported"),
+        }
+    }
+
+    #[test]
+    fn restore_does_not_write_over_kept_side_files() {
+        let dir = folder();
+        let path = dir.join("tasksteady.db");
+        drop(open(&path, day(10)).unwrap());
+        fs::write(dir.join("tasksteady-damaged-1.db-wal"), b"first").unwrap();
+        fs::write(dir.join("tasksteady.db-wal"), b"second").unwrap();
+        restore(&path, &dir.join("backups/tasksteady-2027-02-10.db")).unwrap();
+        assert_eq!(fs::read(dir.join("tasksteady-damaged-1.db-wal")).unwrap(), b"first");
+        assert_eq!(fs::read(dir.join("tasksteady-damaged-2.db-wal")).unwrap(), b"second");
+    }
+
+    #[test]
+    fn one_name_for_one_data_file() {
+        let dir = folder();
+        let name = instance_name(&dir.join("tasksteady.db"));
+        assert_eq!(instance_name(&dir.join(".").join("TaskSteady.DB")), name);
+        assert_ne!(instance_name(&dir.join("try.db")), name);
+        assert!(name.len() < 40);
     }
 
     #[test]

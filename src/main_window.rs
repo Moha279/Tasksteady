@@ -277,27 +277,34 @@ impl App {
         Ok(())
     }
 
-    /// Shows one line at the bottom of the main window for a moment.
+    /// Shows one line at the bottom of the main window for a moment. A button that is still open stays.
     pub fn say(self: &Rc<Self>, text: &str) {
-        let show = |app: &App, text: &str| {
-            if let Some(main) = &*app.main.borrow() {
-                Data::get(&main.window).set_message(text.into());
+        let line = match &*self.gone.borrow() {
+            Some((open, _)) => format!("{}. {open}", text.trim_end_matches('.')),
+            None => text.into(),
+        };
+        if let Some(main) = &*self.main.borrow() {
+            Data::get(&main.window).set_message(line.into());
+            if self.gone.borrow().is_none() {
                 Data::get(&main.window).set_answer("".into());
             }
-            app.gone.take();
-        };
-        show(self, text);
+        }
         let weak = Rc::downgrade(self);
         self.message.start(slint::TimerMode::SingleShot, std::time::Duration::from_secs(5), move || {
-            if let Some(app) = weak.upgrade() {
-                show(&app, "");
+            let Some(app) = weak.upgrade() else { return };
+            app.gone.take();
+            if let Some(main) = &*app.main.borrow() {
+                Data::get(&main.window).set_message("".into());
+                Data::get(&main.window).set_answer("".into());
             }
         });
     }
 
-    /// Adds a button to the line that `say` just showed.
-    pub fn offer(&self, gone: Gone, button: &str) {
-        self.gone.replace(Some(gone));
+    /// The line with a button that brings `gone` back.
+    pub fn offer(self: &Rc<Self>, text: &str, gone: Gone, button: &str) {
+        self.gone.take();
+        self.say(text);
+        self.gone.replace(Some((text.into(), gone)));
         if let Some(main) = &*self.main.borrow() {
             Data::get(&main.window).set_answer(button.into());
         }

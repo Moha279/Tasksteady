@@ -13,7 +13,7 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - run: rustup update stable --no-self-update
       - name: The tag must match the version in Cargo.toml
         run: |
@@ -21,6 +21,7 @@ jobs:
           if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME, but Cargo.toml says $version" }
           "VERSION=$version" >> $env:GITHUB_ENV
       - run: cargo test --locked
+      - run: cargo clippy --locked --all-targets -- -D warnings
       - name: Build
         env:
           RUSTFLAGS: -C target-feature=+crt-static # Runs without the Visual C++ package.
@@ -32,7 +33,10 @@ jobs:
           tools/licences.ps1 "$PWD\dist\third-party.txt"
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DVersion=$env:VERSION" tools\installer.iss
           if ($LASTEXITCODE) { throw 'The installer was not built.' }
+          # So a download can be checked against what was built here.
+          $hash = (Get-FileHash dist\Tasksteady-Setup.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  Tasksteady-Setup.exe" | Set-Content dist\Tasksteady-Setup.exe.sha256
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create $env:GITHUB_REF_NAME dist/Tasksteady-Setup.exe --title "Tasksteady $env:VERSION" --generate-notes --verify-tag
+        run: gh release create $env:GITHUB_REF_NAME dist/Tasksteady-Setup.exe dist/Tasksteady-Setup.exe.sha256 --title "Tasksteady $env:VERSION" --generate-notes --verify-tag

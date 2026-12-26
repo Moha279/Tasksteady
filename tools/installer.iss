@@ -49,24 +49,29 @@ Filename: "{app}\tasksteady.exe"; Flags: nowait skipifsilent
 
 [UninstallRun]
 ; Quit this copy first, or its file cannot be deleted.
-Filename: "powershell.exe"; Parameters: "{code:QuitCommand}"; Flags: runhidden; RunOnceId: "Quit"
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "{code:QuitCommand}"; Flags: runhidden; RunOnceId: "Quit"
 
 [Code]
-{ Ends only the Tasksteady in this folder. An apostrophe in the user's name must not end the text early. }
+{ Ends only the Tasksteady in this folder. It is asked to quit first, so it saves a running session; the event is
+  named in src/win.rs. A version that does not listen, or does not answer, is stopped after that.
+  An apostrophe in the user's name must not end the text early. }
 function QuitCommand(Param: String): String;
 var
   Path: String;
 begin
   Path := ExpandConstant('{app}\tasksteady.exe');
   StringChangeEx(Path, '''', '''''', True);
-  Result := '-NoProfile -Command "Get-Process tasksteady -ErrorAction Ignore | Where-Object Path -eq ''' + Path +
-    ''' | Stop-Process -Force -PassThru | Wait-Process -Timeout 10"';
+  Result := '-NoProfile -Command "$p = Get-Process tasksteady -ErrorAction Ignore | Where-Object Path -eq ''' + Path +
+    '''; if ($p) { try { $null = [Threading.EventWaitHandle]::OpenExisting(''Local\Tasksteady quit '' + ''' + Path +
+    '''.ToLowerInvariant().Replace(''\'', ''|'')).Set(); $p | Wait-Process -Timeout 10 -ErrorAction Ignore } catch {}; ' +
+    '$p | Where-Object { -not $_.HasExited } | Stop-Process -Force -PassThru | Wait-Process -Timeout 10 }"';
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Code: Integer;
 begin
-  Exec('powershell.exe', QuitCommand(''), '', SW_HIDE, ewWaitUntilTerminated, Code);
+  { Named in full: a powershell.exe lying beside the downloaded installer must not run instead. }
+  Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), QuitCommand(''), '', SW_HIDE, ewWaitUntilTerminated, Code);
   Result := '';
 end;

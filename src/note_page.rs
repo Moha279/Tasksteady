@@ -12,7 +12,7 @@ use std::rc::Rc;
 pub struct FloatingNote {
     id: i64,
     window: NoteWindow,
-    float: Rc<Floater<NoteWindow>>,
+    pub float: Rc<Floater<NoteWindow>>,
 }
 
 impl App {
@@ -70,8 +70,7 @@ impl App {
 
     pub fn delete_note(self: &Rc<Self>, id: i64) {
         if let Some(Some(gone)) = self.check(notes::delete(&self.db, id)) {
-            self.say("Note deleted");
-            self.offer(Gone::Note(gone), "Undo");
+            self.offer("Note deleted", Gone::Note(gone), "Undo");
         }
         self.show_note();
         self.refresh_main();

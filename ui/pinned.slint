@@ -1,7 +1,7 @@
-import { ListView } from "std-widgets.slint";
+import { ListView, Palette } from "std-widgets.slint";
 import { Theme, Icons } from "theme.slint";
-import { TaskRow, RoutineRow, PinRow } from "data.slint";
-import { Name, Keyboard, Press, Label, Small, Nothing, Divider, Icon, IconButton, FadeButton, CheckBox, TransparencySlider } from "parts.slint";
+import { TaskRow, PinRow } from "data.slint";
+import { Name, Keyboard, Press, Label, Nothing, Icon, IconButton, FadeButton, CheckBox, TransparencySlider } from "parts.slint";
 import { RoutineLine } from "today.slint";
 
 export component PinnedTask inherits VerticalLayout {
@@ -43,6 +43,9 @@ export component PinnedWindow inherits Window {
     callback tick-routine(id: int, on: bool);
     callback focus-routine(id: int);
     callback log-pages(book: int);
+
+    // Each window has its own colour setting; without this the scrollbar follows a dark Windows.
+    init => { Palette.color-scheme = ColorScheme.light; }
 
     title: "Tasksteady list";
     no-frame: true;

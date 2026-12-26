@@ -81,7 +81,7 @@ component MatrixRow inherits VerticalLayout {
                 icon: Icons.play;
                 label: "Focus on " + root.task.title;
                 // `over` lies behind the row, so the parts in front of it take the pointer.
-                opacity: root.task.star || self.has-keyboard || over.has-hover || self.hover || tick.hover || name.hover || star.hover ? 1 : 0;
+                opacity: root.task.star || self.has-keyboard || tick.has-keyboard || name.has-keyboard || star.has-keyboard || over.has-hover || self.hover || tick.hover || name.hover || star.hover ? 1 : 0;
                 clicked => { Act.focus-task(root.task.id); }
             }
             star := StarButton { on: root.task.star; label: root.task.star ? "Take " + root.task.title + " out of today's plan" : "Put " + root.task.title + " into today's plan"; clicked => { Act.star(root.task.id, !root.task.star); } }

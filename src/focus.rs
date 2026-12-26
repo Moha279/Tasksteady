@@ -125,7 +125,14 @@ pub struct Session {
     pub note: String,
 }
 
-/// Every `now` is Unix milliseconds.
+/// The timer counts on a clock that never jumps. A session is stored with the time on the user's clock,
+/// which is `ahead_ms` further.
+pub fn on_the_wall(s: Session, ahead_ms: i64) -> Session {
+    let ahead = ahead_ms / 1000;
+    Session { started: s.started + ahead, ended: s.ended + ahead, ..s }
+}
+
+/// Every `now` is milliseconds of a clock that only goes forward, close to Unix time.
 pub struct Timer {
     length: Length,
     rest: Rest,
@@ -474,6 +481,14 @@ mod tests {
         run(&mut t, &mut now, 10);
         assert_eq!(t.shown_seconds(now), 3290);
         assert!((t.progress(now) - 10.0 / 3300.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_session_is_stored_with_the_time_on_the_users_clock() {
+        let (mut t, mut now) = started(Length::Down(55));
+        run(&mut t, &mut now, 60);
+        let s = on_the_wall(t.stop(now).unwrap(), -3600 * S);
+        assert_eq!((s.started, s.ended, s.seconds), (T0 / S - 3600, now / S - 3600, 60));
     }
 
     #[test]

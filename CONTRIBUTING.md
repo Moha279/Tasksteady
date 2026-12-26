@@ -40,6 +40,7 @@ cargo clippy --all-targets -- -D warnings
 | `src/main_window.rs`, `pinned.rs`, `quickadd.rs` | One window each |
 | `src/home_page.rs`, `focus_page.rs`, `note_page.rs` | One page each; the last also has the floating note |
 | `src/floating.rs` | What the floating windows share |
+| `src/tips.rs` | The text that names a button |
 | `src/view.rs` | Turns data into rows for the screen |
 | `src/win.rs` | The only file that calls Win32 |
 | `src/ui_tests.rs` | Runs the real screens without a window |

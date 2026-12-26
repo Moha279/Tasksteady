@@ -143,17 +143,26 @@ pub fn clamp_transparency(percent: i32) -> u8 {
     ((percent.clamp(0, 80) + 2) / 5 * 5) as u8
 }
 
-/// Where to put a window so all of it is visible. `screens[0]` is the main screen.
-pub fn place(saved: (i32, i32), size: (i32, i32), screens: &[Rect]) -> (i32, i32) {
+/// The screen that shows most of a window at `saved`, or else the main one. `screens[0]` is the main screen.
+pub fn screen_for(saved: (i32, i32), size: (i32, i32), screens: &[Rect]) -> Option<Rect> {
     let overlap = |s: &Rect| {
         let w = (saved.0 + size.0).min(s.x + s.w) - saved.0.max(s.x);
         let h = (saved.1 + size.1).min(s.y + s.h) - saved.1.max(s.y);
         w.max(0) as i64 * h.max(0) as i64
     };
-    let Some(main) = screens.first() else { return saved };
-    let screen = screens.iter().filter(|s| overlap(s) > 0).max_by_key(|s| overlap(s)).unwrap_or(main);
+    screens.iter().filter(|s| overlap(s) > 0).max_by_key(|s| overlap(s)).or(screens.first()).copied()
+}
+
+/// Where to put a window so all of it is visible.
+pub fn place(saved: (i32, i32), size: (i32, i32), screens: &[Rect]) -> (i32, i32) {
+    let Some(screen) = screen_for(saved, size, screens) else { return saved };
     let fit = |at: i32, len: i32, from: i32, room: i32| at.min(from + room - len).max(from);
     (fit(saved.0, size.0, screen.x, screen.w), fit(saved.1, size.1, screen.y, screen.h))
+}
+
+/// Where a window of `width` opens: centred below its line of width `line`, `gap` under the top of the screen.
+pub fn below_line(screen: Rect, sixths: i32, line: i32, width: i32, corner: i32, gap: i32) -> (i32, i32) {
+    (line_place(screen, sixths, line, corner) + (line - width) / 2, screen.y + gap)
 }
 
 /// Left edge of a line at the top of the screen, centred on `sixths` of its width. The buttons in the corner
@@ -168,6 +177,16 @@ mod tests {
     use crate::db;
 
     const MAIN: Rect = Rect { x: 0, y: 0, w: 1920, h: 1080 };
+
+    #[test]
+    fn a_line_and_its_window_stay_on_their_own_screen() {
+        let second = Rect { x: 1920, y: 0, w: 1920, h: 1080 };
+        let screen = screen_for((2500, 300), (200, 40), &[MAIN, second]).unwrap();
+        assert_eq!(screen, second);
+        assert_eq!(screen_for((1_000_000, 100), (200, 40), &[MAIN, second]), Some(MAIN));
+        // The line's middle is at half of the screen; the window shares it.
+        assert_eq!(below_line(screen, 3, 240, 290, 150, 19), (1920 + 960 - 145, 19));
+    }
     const SECOND: Rect = Rect { x: 1920, y: 0, w: 1920, h: 1080 };
 
     #[test]

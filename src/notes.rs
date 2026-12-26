@@ -31,6 +31,8 @@ pub fn add(db: &Db, now: i64) -> Result<i64> {
 }
 
 pub fn set_text(db: &Db, id: i64, text: &str, now: i64) -> Result<()> {
+    // Pasted text brings Windows line ends, which would show up again in the title.
+    let text = text.replace('\r', "");
     db.conn.execute("UPDATE note SET text = ?2, changed = ?3 WHERE id = ?1 AND text <> ?2", params![id, text, now])?;
     Ok(())
 }
@@ -119,6 +121,14 @@ mod tests {
 
     fn split(title: &str, rest: &str, cursor: usize) -> (String, String, usize) {
         split_title(title, rest, cursor).unwrap()
+    }
+
+    #[test]
+    fn pasted_windows_line_ends_are_not_kept() {
+        let db = open_memory();
+        let id = add(&db, 1).unwrap();
+        set_text(&db, id, "Shopping\r\noats", 2).unwrap();
+        assert_eq!(all(&db).unwrap()[0].text, "Shopping\noats");
     }
 
     #[test]

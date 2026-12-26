@@ -157,7 +157,7 @@ component SessionLine inherits VerticalLayout {
                 Label { height: 17px; text: root.entry.minutes; font-size: 13.5px; font-family: Theme.number-font; overflow: clip; }
                 Small { height: 15px; text: root.entry.at; font-size: 12px; font-family: Theme.number-font; }
             }
-            subject := Select { height: 28px; list-width: 250px; plain: true; what: "This session was for"; options: Data.focus-on; picked: root.entry.pick; chosen(i) => { Act.assign(root.entry.id, i); } }
+            subject := Select { height: 28px; list-width: 250px; plain: true; what: "This session was for"; options: Data.focus-on; reports-only: true; picked: root.entry.pick; chosen(i) => { Act.assign(root.entry.id, i); } }
             memo := IconButton {
                 icon: Icons.memo;
                 tint: root.open || root.note != "" ? Theme.kept : Theme.soft;

@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 pub struct Pinned {
     window: PinnedWindow,
-    float: Rc<Floater<PinnedWindow>>,
+    pub float: Rc<Floater<PinnedWindow>>,
     names: Rc<VecModel<SharedString>>,
     rows: Rc<VecModel<PinRow>>,
     choices: RefCell<Vec<PinnedList>>,

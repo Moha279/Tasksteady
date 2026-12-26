@@ -19,9 +19,23 @@ component Steady inherits Rectangle {
     property <length> up: self.height - 38px;
     property <length> top: 10px;
     pure function level(value: float) -> length { root.top + root.up * (1 - value) }
-    property <int> at: touch.has-hover && Data.points.length > 0 ? clamp(round((touch.mouse-x - root.left) / root.across * (Data.slots - 1)), 0, Data.points.length - 1) : -1;
+    // The day the keyboard is on; -1 is the newest.
+    property <int> cursor: -1;
+    property <int> at: Data.points.length == 0 ? -1
+        : touch.has-hover ? clamp(round((touch.mouse-x - root.left) / root.across * (Data.slots - 1)), 0, Data.points.length - 1)
+        : !keys.has-focus ? -1
+        : root.cursor < 0 ? Data.points.length - 1 : min(root.cursor, Data.points.length - 1);
     accessible-role: image;
-    accessible-label: Data.steady-value + " " + Data.steady-words;
+    accessible-label: Data.steady-value + " " + Data.steady-words + (keys.has-focus && root.at >= 0 ? ". " + Data.points[root.at].day + ": " + Data.points[root.at].words : "");
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == Key.LeftArrow) { root.cursor = max(root.at - 1, 0); return accept; }
+            if (event.text == Key.RightArrow) { root.cursor = min(root.at + 1, Data.points.length - 1); return accept; }
+            reject
+        }
+    }
+    if keys.has-focus: Rectangle { border-width: 2px; border-color: Theme.kept; border-radius: 5px; }
     for mark in [0, 0.5, 1]: Rectangle { x: root.left - 8px; y: root.level(mark); width: root.across + 24px; height: 1px; background: Theme.line; }
     for mark in [0, 50, 100]: Small { x: 0; y: root.level(mark / 100) - 9px; width: root.left - 12px; height: 18px; text: mark + "%"; horizontal-alignment: right; }
     for mark in Data.axis: Small {

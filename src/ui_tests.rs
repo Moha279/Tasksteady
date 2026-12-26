@@ -1,7 +1,7 @@
 //! Runs the real screens without a native window.
 
 use crate::main_window::sync;
-use crate::{Act, Bar, Data, EdgeWindow, Figure, Form, FormKind, LineKind, MainWindow, NoteRow, SessionRow, NoteWindow, PinnedWindow, SubjectRow, TaskRow, TimerState, TimerWindow};
+use crate::{Act, Bar, Data, DayPoint, EdgeWindow, Figure, Form, FormKind, LineKind, MainWindow, NoteRow, SessionRow, NoteWindow, PinnedWindow, SubjectRow, TaskRow, TimerState, TimerWindow};
 use tasksteady::notes;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Key, Platform, PointerEventButton, WindowAdapter, WindowEvent};
@@ -116,6 +116,69 @@ fn pointing_at_a_task_shows_its_play_button() {
     assert_eq!(screen.petrol(play), 0);
     screen.point_at(400.0, 153.0);
     assert!(screen.petrol(play) > 10);
+}
+
+#[test]
+fn the_play_button_shows_while_the_keyboard_is_in_its_row() {
+    let screen = Screen::open(0, 1);
+    let ticked = Rc::new(RefCell::new(false));
+    let seen = ticked.clone();
+    Act::get(&screen.main).on_finish_task(move |_, _| *seen.borrow_mut() = true);
+    let play = (570, 135, 30, 50);
+    screen.point_at(5.0, 695.0);
+    for _ in 0..40 {
+        screen.press(Key::Tab);
+        screen.press(Key::Return);
+        if *ticked.borrow() {
+            break;
+        }
+    }
+    assert!(*ticked.borrow(), "Tab reaches the checkbox");
+    assert!(screen.petrol(play) > 10);
+}
+
+#[test]
+fn a_subject_dropdown_follows_its_row_after_a_choice() {
+    let screen = Screen::open(5, 0);
+    Data::get(&screen.main).set_focus_on(ModelRc::new(VecModel::from_iter(["A", "B", "C", "D"].map(Into::into))));
+    let rows = sessions(&screen, &[7]);
+    let chosen = Rc::new(RefCell::new(Vec::new()));
+    let seen = chosen.clone();
+    Act::get(&screen.main).on_assign(move |_, i| seen.borrow_mut().push(i));
+    let choose_next = || {
+        // Opens the list of the first row, goes one down and takes it.
+        drag(&screen.window, &[(200.0, 455.0)]);
+        screen.press(Key::DownArrow);
+        screen.press(Key::Return);
+    };
+    choose_next();
+    rows.set_row_data(0, SessionRow { pick: 2, ..session(7) });
+    screen.draw();
+    choose_next();
+    assert_eq!(*chosen.borrow(), [1, 3]);
+}
+
+#[test]
+fn the_keyboard_reads_the_days_of_the_home_chart() {
+    let screen = Screen::open(4, 0);
+    let day = |i: i32| DayPoint { shown: true, at: i as f32 / 6.0, value: 0.5, dot: 0.5, words: "3 of 6 done".into(), day: format!("Day {i}").into() };
+    let data = Data::get(&screen.main);
+    data.set_slots(7);
+    data.set_points(ModelRc::new(VecModel::from_iter((0..7).map(day))));
+    screen.point_at(5.0, 695.0);
+    // The dark box that names a day.
+    let boxed = || screen.pixels.borrow().iter().filter(|p| p.r < 40 && p.g < 60 && p.b < 60).count();
+    let closed = boxed();
+    let mut tabs = 0;
+    while boxed() < closed + 1500 && tabs < 20 {
+        screen.press(Key::Tab);
+        tabs += 1;
+    }
+    assert!(boxed() >= closed + 1500, "Tab reaches the chart and names the newest day");
+    let newest = screen.pixels.borrow().clone();
+    screen.press(Key::LeftArrow);
+    assert!(boxed() >= closed + 1500);
+    assert_ne!(*screen.pixels.borrow(), newest, "the arrow goes to the day before");
 }
 
 #[test]

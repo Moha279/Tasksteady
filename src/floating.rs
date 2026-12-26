@@ -11,6 +11,9 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak as RcWeak};
 use std::time::Duration;
 
+/// About the size of a small floating window, to tell which screen it is on.
+const SMALL: (i32, i32) = (200, 40);
+
 pub struct Floater<T: ComponentHandle + 'static> {
     app: RcWeak<App>,
     window: Weak<T>,
@@ -147,6 +150,10 @@ impl<T: ComponentHandle + 'static> Floater<T> {
         self.show_opacity(value);
         if last {
             self.save();
+            // Under the pointer the window is solid again. The keyboard keeps the preview.
+            if self.pointer_over.get() {
+                self.update_opacity();
+            }
         }
         value as i32
     }
@@ -180,19 +187,59 @@ impl<T: ComponentHandle + 'static> Floater<T> {
 
     /// Opens the window below its line. `width` is that of the window.
     pub fn open_below(self: &Rc<Self>, mode: Mode, width: i32) -> Result<(), PlatformError> {
-        let line = self.line.borrow().as_ref().map(|line| {
-            let (at, size, scale) = (line.window().position(), line.window().size(), line.window().scale_factor());
-            (at.x + (size.width as i32 - (width as f32 * scale) as i32) / 2, at.y + (19.0 * scale) as i32)
-        });
+        // Worked out, not read from the line: a line that was made a moment ago is not in its place yet.
+        let scale = match (&*self.line.borrow(), self.window.upgrade()) {
+            (Some(line), _) => line.window().scale_factor(),
+            (None, Some(w)) => w.window().scale_factor(),
+            (None, None) => 1.0,
+        };
+        let px = |length: i32| (length as f32 * scale) as i32;
+        let below = self
+            .screen()
+            .map(|screen| settings::below_line(screen, self.sixths(), px(self.line_width()), px(width), px(150), px(19)));
         self.change(|f| {
             f.mode = mode;
-            (f.x, f.y) = line.unwrap_or((f.x, f.y));
+            (f.x, f.y) = below.unwrap_or((f.x, f.y));
         });
         self.show()
     }
 
+    /// The screen the window was last on, without its taskbar.
+    fn screen(&self) -> Option<settings::Rect> {
+        let f = self.state.borrow();
+        settings::screen_for((f.x, f.y), SMALL, &win::screens())
+    }
+
+    /// Where along the top the line sits, in sixths of the screen.
+    fn sixths(&self) -> i32 {
+        match self.kind {
+            LineKind::Tasks => 1,
+            LineKind::Timer => 3,
+            LineKind::Note => 5,
+        }
+    }
+
+    /// As in timer.slint.
+    fn line_width(&self) -> i32 {
+        match self.kind {
+            LineKind::Timer => 240,
+            _ => 160,
+        }
+    }
+
+    pub fn screens_changed(self: &Rc<Self>) -> Result<(), PlatformError> {
+        if self.line.borrow().is_some() {
+            self.hide_line()?;
+            return self.show_line();
+        }
+        if self.window.upgrade().is_some_and(|w| w.window().is_visible()) {
+            self.keep_visible();
+        }
+        Ok(())
+    }
+
     fn show_line(self: &Rc<Self>) -> Result<(), PlatformError> {
-        let Some(screen) = win::main_screen().filter(|_| self.line.borrow().is_none()) else { return Ok(()) };
+        let Some(screen) = self.screen().filter(|_| self.line.borrow().is_none()) else { return Ok(()) };
         let line = EdgeWindow::new()?;
         line.set_kind(self.kind);
         crate::tips::connect(&line);
@@ -205,11 +252,7 @@ impl<T: ComponentHandle + 'static> Floater<T> {
         });
         line.window().set_position(PhysicalPosition::new(screen.x, screen.y));
         line.show()?;
-        let sixths = match self.kind {
-            LineKind::Tasks => 1,
-            LineKind::Timer => 3,
-            LineKind::Note => 5,
-        };
+        let sixths = self.sixths();
         when_created(line.as_weak(), move |line, h| {
             win::make_line(h);
             let corner = (150.0 * line.window().scale_factor()) as i32;

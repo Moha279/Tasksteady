@@ -15,7 +15,7 @@ Many apps have a list, a habit tracker or a timer. In Tasksteady they work toget
 - **One line shows how steady you are.** Tasks and routines count together, as the share of your plan you did each day. From 80% on, it was a good day. You see the week or the month at a glance, not just a number of ticks.
 - **Your focus time ticks off your routines.** Plan "Study, 60 minutes", start the timer, and the routine fills up by itself. At 60 minutes it is done.
 - **Books are part of your day.** Type in the pages you read once. The book moves to page 268 of 352, today's reading routine fills up, and your goal "Finish Walden" moves with it.
-- **A timer that gets out of the way.** Shrink it to a thin line at the top edge of your screen. You still see the time passing. One click brings it back.
+- **Windows that get out of the way.** Put the timer, the list or the note away as a thin line at the top edge of your screen. The timer's line still shows the time passing. One click brings each back.
 - **Timer, list and note float where you work.** Each one stays on top of your other apps, with its own transparency.
 
 ## Light enough to leave open all day
@@ -56,7 +56,7 @@ Short peaks happen: the highest five-second reading was 2.24%, on the Today page
 
 ![The floating timer, the floating list and a floating note](docs/images/floating.png)
 
-The timer, one list and one note can float above everything else. You can move them and make them see-through. The timer also shrinks to a thin line at the top of the screen; click the line to get it back.
+The timer, one list and one note can float above everything else. You can move them and make them see-through. Each of them can be put away as a line at the top of the screen; click the line to get it back.
 
 Press **Ctrl+Shift+Space** in any app to write down a task. End it with `!1` to `!4` to set the priority.
 

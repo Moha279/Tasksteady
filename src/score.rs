@@ -64,7 +64,8 @@ fn ended(db: &Db, day: Day) -> Result<Option<DayScore>> {
 
 /// The routines of days on which the app was never opened count as missed.
 fn close_gap(db: &Db, today: Day) -> Result<()> {
-    let last: Option<Day> = db.conn.query_row("SELECT MAX(day) FROM day", [], |r| r.get(0))?;
+    // Not the newest of all: one start with a wrong future clock must not end the recording until then.
+    let last: Option<Day> = db.conn.query_row("SELECT MAX(day) FROM day WHERE day < ?1", [today], |r| r.get(0))?;
     let Some(last) = last else { return Ok(()) };
     let mut day = last + Days::new(1);
     while day < today {
@@ -79,14 +80,14 @@ fn close_gap(db: &Db, today: Day) -> Result<()> {
     Ok(())
 }
 
-/// For a session that began before 04:00 and was saved after it: its minutes still count for its own day.
+/// For a session of an earlier day that was saved or removed after 04:00: its minutes count for its own day.
 pub fn late_minutes(db: &Db, day: Day) -> Result<()> {
     let kept = || Ok::<_, rusqlite::Error>(routines::due_on(db, day)?.iter().filter(|r| r.done).count());
     let tx = db.conn.unchecked_transaction()?;
     let before = kept()?;
     routines::sync_minutes(db, day)?;
-    let more = kept()?.saturating_sub(before);
-    tx.execute("UPDATE day SET kept = kept + ?2 WHERE day = ?1", params![day, more as i64])?;
+    let change = kept()? as i64 - before as i64;
+    tx.execute("UPDATE day SET kept = MAX(kept + ?2, 0) WHERE day = ?1", params![day, change])?;
     tx.commit()
 }
 
@@ -227,6 +228,31 @@ mod tests {
         refresh_today(&db, feb(8)).unwrap();
         start_day(&db, feb(11)).unwrap();
         assert_eq!(days(&db, feb(8), feb(11)).unwrap(), [score(8, 0, 2), score(9, 0, 2), score(10, 0, 1)]);
+    }
+
+    #[test]
+    fn a_late_session_that_is_deleted_leaves_its_day() {
+        let db = open_memory();
+        let id = routine(&db, Kind::Minutes { target: 30, list_id: None }, EVERY_DAY, feb(8));
+        start_day(&db, feb(8)).unwrap();
+        refresh_today(&db, feb(8)).unwrap();
+        start_day(&db, feb(9)).unwrap();
+        session(&db, id, 30, feb(8));
+        late_minutes(&db, feb(8)).unwrap();
+        assert_eq!(days(&db, feb(8), feb(8)).unwrap(), [score(8, 1, 1)]);
+        db.conn.execute("DELETE FROM session", []).unwrap();
+        late_minutes(&db, feb(8)).unwrap();
+        assert_eq!(days(&db, feb(8), feb(8)).unwrap(), [score(8, 0, 1)]);
+    }
+
+    #[test]
+    fn missed_days_are_recorded_although_a_later_day_is_stored() {
+        let db = open_memory();
+        routine(&db, Kind::Tick, EVERY_DAY, feb(8));
+        refresh_today(&db, feb(8)).unwrap();
+        refresh_today(&db, feb(20)).unwrap();
+        start_day(&db, feb(11)).unwrap();
+        assert_eq!(days(&db, feb(9), feb(10)).unwrap(), [score(9, 0, 1), score(10, 0, 1)]);
     }
 
     #[test]

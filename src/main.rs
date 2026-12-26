@@ -23,10 +23,13 @@ const QUIET: &str = "--quiet";
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Named after the data file, so a development run does not wake the user's own Tasksteady.
-    let name = db::default_path().display().to_string().to_lowercase().replace(['\\', '/'], "|");
-    if !win::claim_single_instance(&format!("Tasksteady {name}"), || app::App::from_thread(|app| app.open_main())) {
+    let name = db::instance_name(&db::default_path());
+    if !win::claim_single_instance(&name, || app::App::from_thread(|app| app.open_main())) {
         return Ok(());
     }
+    win::on_quit_request(|| app::App::from_thread(|_| {
+        let _ = slint::quit_event_loop();
+    }));
     let Some(db) = open_database() else { return Ok(()) };
     // Floating windows must not take the keyboard from another app. The others ask for it themselves.
     slint::BackendSelector::new()
@@ -73,7 +76,10 @@ fn open_database() -> Option<Db> {
                 return None;
             }
             Err(OpenError::Io(e)) => {
-                win::tell(&format!("{} cannot be opened: {e}", path.display()));
+                // A lock or a full disk is not damage, so nothing is replaced. The user learns where the copy is.
+                let copy = db::newest_copy(&path, app::today())
+                    .map_or_else(String::new, |copy| format!("\n\nYour newest copy is:\n{}", copy.display()));
+                win::tell(&format!("{} cannot be opened: {e}{copy}", path.display()));
                 return None;
             }
         }

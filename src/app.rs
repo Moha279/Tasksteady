@@ -15,7 +15,8 @@ use tasksteady::tasks;
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, Weak};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Duration;
+use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::HWND;
 
 /// What the button in a message brings back.
@@ -36,7 +37,8 @@ pub struct App {
     pub pinned: RefCell<Option<Pinned>>,
     pub quick: RefCell<Option<QuickAdd>>,
     pub note: RefCell<Option<FloatingNote>>,
-    pub gone: RefCell<Option<Gone>>,
+    /// The message with a button that is still open, and what the button brings back.
+    pub gone: RefCell<Option<(String, Gone)>>,
     pub tray: Tray,
     second: Timer,
     pub main: RefCell<Option<Main>>,
@@ -48,8 +50,15 @@ pub struct App {
     next_day: Timer,
 }
 
+/// Unix milliseconds that only go forward: a change of the clock must not pause or end a running session.
 pub fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
+    static START: LazyLock<(i64, Instant)> = LazyLock::new(|| (chrono::Utc::now().timestamp_millis(), Instant::now()));
+    START.0 + START.1.elapsed().as_millis() as i64
+}
+
+/// A session of the timer, with the times the user's clock showed.
+fn on_the_wall(s: Session) -> Session {
+    focus::on_the_wall(s, chrono::Utc::now().timestamp_millis() - now_ms())
 }
 
 /// The time on the user's clock.
@@ -100,6 +109,7 @@ impl App {
         RUNNING.set(Rc::downgrade(&app));
         app.connect_timer();
         app.connect_tray();
+        app.tell_copy_failed(app.db.copy_error.as_deref());
         app.refresh();
         app.wait_for_next_day();
         // Native windows can be reached only once the event loop runs.
@@ -158,17 +168,22 @@ impl App {
             self.place.new_day(before, now);
             self.chosen.replace(Target::plain());
             self.check(score::start_day(&self.db, now));
-            if let Err(e) = db::daily_copy(&self.db, &db::default_path(), now) {
-                eprintln!("daily copy failed: {e}");
-            }
+            let failed = db::daily_copy(&self.db, &db::default_path(), now).err().map(|e| e.to_string());
+            self.tell_copy_failed(failed.as_deref());
             self.refresh();
             self.wait_for_next_day();
         }
     }
 
+    fn tell_copy_failed(&self, why: Option<&str>) {
+        if let Some(why) = why {
+            win::alert(format!("Tasksteady could not make today's copy of your data.\n\n{why}"));
+        }
+    }
+
     fn wait_for_next_day(self: &Rc<Self>) {
         let start = (self.day.get() + chrono::Days::new(1)).and_hms_opt(4, 0, 1).expect("a valid time");
-        let wait = (start - Local::now().naive_local()).to_std().unwrap_or_default().max(Duration::from_secs(60));
+        let wait = (start - Local::now().naive_local()).to_std().unwrap_or_default().max(Duration::from_secs(1));
         let weak = Rc::downgrade(self);
         self.next_day.start(TimerMode::SingleShot, wait, move || {
             if let Some(app) = weak.upgrade() {
@@ -225,32 +240,40 @@ impl App {
 
     /// Stops without keeping the session. Every minute it was stored, so it has to go again.
     pub fn reset_focus(self: &Rc<Self>) {
-        let session = self.timer.borrow_mut().stop(now_ms());
+        let session = self.timer.borrow_mut().stop(now_ms()).map(on_the_wall);
         if let Some(mut s) = session {
             let day = logical_day(local(s.started));
             if let Some(row) = s.row.take() {
-                match self.check(focus::delete(&self.db, row)) {
+                match self.remove_session(row) {
                     Some(Some((stored, _))) => s.note = stored.note,
                     Some(None) => {}
                     None => return self.refresh(),
                 }
             }
-            self.say(&format!("{} not saved", view::time_text(s.seconds / 60)));
-            self.offer(Gone::Session(s, day), "Save it");
+            let text = format!("{} not saved", view::time_text(s.seconds / 60));
+            self.offer(&text, Gone::Session(s, day), "Save it");
         }
         self.refresh();
     }
 
     pub fn delete_session(self: &Rc<Self>, row: i64) {
-        if let Some(Some((session, day))) = self.check(focus::delete(&self.db, row)) {
-            self.say("Session deleted");
-            self.offer(Gone::Session(session, day), "Undo");
+        if let Some(Some((session, day))) = self.remove_session(row) {
+            self.offer("Session deleted", Gone::Session(session, day), "Undo");
         }
         self.refresh();
     }
 
+    /// Takes a stored session away again, also from the day it counted for.
+    fn remove_session(&self, row: i64) -> Option<Option<(Session, Day)>> {
+        let removed = self.check(focus::delete(&self.db, row))?;
+        if let Some((_, day)) = removed.as_ref().filter(|(_, day)| *day < self.day.get()) {
+            self.check(score::late_minutes(&self.db, *day));
+        }
+        Some(removed)
+    }
+
     pub fn undo(self: &Rc<Self>) {
-        match self.gone.take() {
+        match self.gone.take().map(|(_, gone)| gone) {
             Some(Gone::Note(note)) => {
                 self.check(notes::put_back(&self.db, &note));
                 self.say("The note is back");
@@ -271,11 +294,30 @@ impl App {
     pub fn shut_down(&self) {
         let session = self.timer.borrow_mut().stop(now_ms());
         self.save_session(session);
+        // A window that was just moved has not stored its place yet.
         self.float.save();
+        if let Some(pinned) = &*self.pinned.borrow() {
+            pinned.float.save();
+        }
+        if let Some(note) = &*self.note.borrow() {
+            note.float.save();
+        }
+    }
+
+    /// A screen was added, removed or changed: no floating window may be left where nobody sees it.
+    pub fn screens_changed(self: &Rc<Self>) {
+        self.check(self.float.screens_changed());
+        if let Some(pinned) = &*self.pinned.borrow() {
+            self.check(pinned.float.screens_changed());
+        }
+        if let Some(note) = &*self.note.borrow() {
+            self.check(note.float.screens_changed());
+        }
+        self.refresh_timer();
     }
 
     fn save_session(&self, session: Option<Session>) -> Option<i64> {
-        let s = session?;
+        let s = on_the_wall(session?);
         self.store(&s, logical_day(local(s.started)))
     }
 
