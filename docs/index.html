@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tasksteady</title>
+<meta name="description" content="Tasks, routines, goals, reading, notes and a focus timer for Windows 11. 3.9 MB of memory and 0% CPU while it waits. Free, offline, no account.">
+<meta property="og:title" content="Tasksteady: your whole day in one app">
+<meta property="og:description" content="Tasks, routines, goals, reading, notes and a focus timer for Windows 11. So light, you forget it is running.">
+<meta property="og:type" content="website">
+<meta name="theme-color" content="#0a3b40">
+<link rel="icon" type="image/svg+xml" href="site/favicon.svg">
+<link rel="stylesheet" href="site/styles.css">
+<script>
+// The scroll story needs motion and some height. Everyone else gets the same content as a normal page.
+document.documentElement.classList.add('js');
+if (!matchMedia('(prefers-reduced-motion: reduce), (max-height: 500px)').matches) document.documentElement.classList.add('story');
+</script>
+</head>
+<body>
+<a class="skip" href="#get">Skip to download</a>
+
+<svg style="display:none">
+  <symbol id="i-play" viewBox="0 0 14 14"><path d="M4 2v10l8-5z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 14 14"><path d="M3 2h3v10H3zM8 2h3v10H8z"/></symbol>
+  <symbol id="i-edge" viewBox="0 0 14 14"><path d="M2 2h10v2H2zM7 5l3 4H8v3H6V9H4z"/></symbol>
+  <symbol id="i-reset" viewBox="0 0 14 14"><path d="M7 2V0L3.4 3 7 6V4a3.6 3.6 0 1 1-3.6 3.6h-2A5.6 5.6 0 1 0 7 2z"/></symbol>
+  <symbol id="i-check" viewBox="0 0 14 14"><path d="M5.5 11.5 1.5 7.5l1.3-1.3 2.7 2.7 5.7-5.7 1.3 1.3z"/></symbol>
+  <symbol id="i-down" viewBox="0 0 14 14"><path d="M6 1h2v6h2.6L7 10.8 3.4 7H6zM2 11.5h10V13H2z"/></symbol>
+  <symbol id="i-star" viewBox="0 0 14 14"><path d="m7 1 1.8 3.9 4.2.5-3.1 2.9.8 4.2L7 10.4l-3.7 2.1.8-4.2L1 5.4l4.2-.5z"/></symbol>
+</svg>
+
+<!-- The page's own put-away list: a line at the top edge that shows the day passing and opens again. -->
+<div class="dock" id="dock">
+  <div class="dock-line"><i id="dock-fill"></i></div>
+  <button class="dock-tab" id="dock-tab" type="button" aria-expanded="false" aria-controls="dock-card">
+    <span class="sr">Open today's plan, </span><span class="num" id="dock-text">04:00</span>
+  </button>
+  <div class="list dock-card" id="dock-card" hidden>
+    <div class="winhead"><b>Today, <span class="num" data-n>0</span> of 6</b><button type="button" class="put" id="dock-close" aria-label="Put the list away"><svg><use href="#i-edge"/></svg></button></div>
+          <label class="tick q1"><input type="checkbox" data-k="lab"><span>Hand in the lab report</span></label>
+          <label class="tick q2"><input type="checkbox" data-k="weeks"><span>Plan the training weeks</span></label>
+          <label class="tick"><input type="checkbox" data-k="exercise"><span>Exercise</span></label>
+          <label class="tick"><input type="checkbox" data-k="study"><span>Study</span><em class="num"><span data-study>35</span> / 60 min</em></label>
+          <label class="tick"><input type="checkbox" data-k="read"><span>Read Walden</span><em class="num"><span data-read>0</span> / 5 pages</em></label>
+          <label class="tick"><input type="checkbox" data-k="plan"><span>Plan the day</span></label>
+  </div>
+</div>
+
+<main id="main">
+<div class="day" id="day">
+  <!-- Filled by main.js: the captions and windows of the chapters below move in here. -->
+  <div class="stage" id="stage">
+    <div class="sky" id="sky" aria-hidden="true"><i class="moon" id="moon"></i><i class="sun" id="sun"><i id="sun-noon"></i></i><i class="ground" id="ground"></i></div>
+    <div class="caps" id="caps"></div>
+    <div class="tilt" id="tilt"><div class="world" id="world"><div class="plate" id="plate" aria-hidden="true"><i class="hill a"></i><i class="hill b"></i><i class="night" id="plate-night"></i></div></div></div>
+    <canvas class="bits" id="bits" aria-hidden="true"></canvas>
+    <a class="skip-story" id="skip-story" href="#get">Skip the story</a>
+  </div>
+
+  <section class="ch hero" id="top" data-ch="hero">
+    <div class="cap">
+      <header class="bar">
+        <a class="brand" href="#top"><img src="site/favicon.svg" width="30" height="30" alt="">Tasksteady</a>
+        <nav aria-label="Page">
+          <a href="#weight">Weight</a>
+          <a href="#screens">Screens</a>
+          <a href="#get">Skip the story</a>
+          <a href="https://github.com/Moha279/Tasksteady">GitHub</a>
+        </nav>
+      </header>
+      <div class="hero-text">
+        <h1><span>Your whole day in one app.</span> <span>So light, you forget it is running.</span></h1>
+        <p class="lead">Tasks, routines, goals, reading, notes and a focus timer that work together. Scroll through one day.</p>
+        <p class="cta">
+          <a class="btn" href="https://github.com/Moha279/Tasksteady/releases/latest/download/Tasksteady-Setup.exe"><svg aria-hidden="true"><use href="#i-down"/></svg>Download for Windows</a>
+          <span>Windows 11, free, GPL-3.0.<br>No account, no cloud, no ads.</span>
+        </p>
+        <p class="hint">All tasks and notes on this page are samples.</p>
+      </div>
+    </div>
+    <div class="props"><img class="shot" src="images/home.png" width="1250" height="912" loading="lazy" alt="Tasksteady's Home page: a line chart of the week, today's list and the focus hours"></div>
+  </section>
+
+  <section class="ch" id="morning" data-ch="morning">
+    <div class="cap">
+      <h2>Morning. Plan the day.</h2>
+      <p>Press <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Space</kbd> in any app and type. End with <b>!1</b> to <b>!4</b>, and the task lands where it belongs.</p>
+      <p class="try">Try it: write a task and press Enter.</p>
+      <p class="sr" id="quick-say" aria-live="polite"></p>
+    </div>
+    <div class="props">
+      <form class="prop p-capture" id="quick" autocomplete="off">
+        <label class="sr" for="quick-in">New task</label>
+        <input id="quick-in" type="text" maxlength="60" placeholder="Write a task. End with !1 to !4" enterkeyhint="done">
+        <button type="submit">Add</button>
+      </form>
+      <div class="prop p-today"><div class="app">
+        <div class="tb"><img src="site/favicon.svg" width="18" height="18" alt="">Tasksteady<i></i><i></i><i></i></div>
+        <div class="tabrow" aria-hidden="true"><span>Home</span><span class=on>Today</span><span>Tasks</span><span>Focus</span><span>Routines</span><span>Goals</span><span>Notes</span></div>
+        <div class="pgh"><b>Saturday</b><div class="track"><i data-share></i></div><span>Today's plan: <span class="num" data-n>0</span> of 6 done</span></div>
+        <div class="cols">
+          <div class="routines"><h3>Routines</h3>
+            <label class="tick"><input type="checkbox" data-k="plan"><span>Plan the day</span></label>
+            <label class="tick"><input type="checkbox" data-k="exercise"><span>Exercise</span></label>
+            <label class="tick"><input type="checkbox" data-k="study"><span>Study</span><em class="num"><span data-study>35</span> / 60 min</em></label>
+            <label class="tick"><input type="checkbox" data-k="read"><span>Read Walden</span><em class="num"><span data-read>0</span> / 5 pages</em></label>
+          </div>
+          <div class="matrix" id="matrix">
+            <div class="quad q1" data-q="1"><h3>Urgent and important <span class="num">!1</span></h3><ul><li><label class="tick q1"><input type="checkbox" data-k="lab"><span>Hand in the lab report</span><svg class="star" aria-label="Starred for today" role="img"><use href="#i-star"/></svg></label></li><li><label class="tick q1"><input type="checkbox"><span>Summarise chapter 3</span></label></li></ul></div>
+            <div class="quad q2" data-q="2"><h3>Important, not urgent <span class="num">!2</span></h3><ul><li><label class="tick q2"><input type="checkbox" data-k="weeks"><span>Plan the training weeks</span><svg class="star" aria-label="Starred for today" role="img"><use href="#i-star"/></svg></label></li></ul></div>
+            <div class="quad q3" data-q="3"><h3>Urgent, not important <span class="num">!3</span></h3><ul><li><label class="tick q3"><input type="checkbox"><span>Return the library books</span></label></li></ul></div>
+            <div class="quad q4" data-q="4"><h3>Neither <span class="num">!4</span></h3><ul><li><label class="tick q4"><input type="checkbox"><span>Sort old photos</span></label></li></ul></div>
+          </div>
+        </div>
+      </div></div>
+    </div>
+  </section>
+
+  <section class="ch" id="forenoon" data-ch="forenoon">
+    <div class="cap">
+      <h2>Forenoon. Start the timer from a task.</h2>
+      <p>The minutes also count for the routine its list belongs to. At 60 minutes, Study is done, and you ticked nothing.</p>
+      <p class="try">Press play. Here, 25 minutes take three seconds.</p>
+    </div>
+    <div class="props">
+      <div class="prop p-list"><div class="list win" role="group" aria-label="Floating list">
+        <div class="winhead grip"><b>Today</b><button type="button" class="put" aria-label="Put the list away"><svg><use href="#i-edge"/></svg></button></div>
+        <label class="tick q3"><input type="checkbox"><span>Return the library books</span></label>
+        <label class="tick"><input type="checkbox" data-k="exercise"><span>Exercise</span></label>
+        <div class="with"><label class="tick"><input type="checkbox" data-k="study"><span>Study</span><em class="num"><span data-study>35</span> / 60 min</em></label><button type="button" class="go" data-run aria-label="Start the timer for Study"><svg><use href="#i-play"/></svg></button></div>
+        <label class="tick"><input type="checkbox" data-k="read"><span>Read Walden</span><em class="num"><span data-read>0</span> / 5 pages</em></label>
+      </div></div>
+      <div class="prop p-timer"><div class="timer win" role="group" aria-label="Floating timer">
+        <div class="timer-top grip"><b class="num" data-time>25:00</b><button type="button" data-run aria-label="Start"><svg><use href="#i-play"/></svg></button><button type="button" class="put" aria-label="Put the timer away"><svg><use href="#i-edge"/></svg></button></div>
+        <p>Summarise chapter 3</p>
+        <div class="track"><i data-left></i></div>
+      </div></div>
+    </div>
+  </section>
+
+  <section class="ch" id="noon" data-ch="noon">
+    <div class="cap">
+      <h2>Noon. Everything makes room.</h2>
+      <p>Timer, list and note float above your other apps. Put them away as thin lines at the top edge. The timer's line still shows the time passing. Click a line to bring it back.</p>
+    </div>
+    <div class="props">
+      <div class="prop p-doc"><div class="doc">
+        <div class="docbar" aria-hidden="true"><span>Lab report</span></div>
+        <div class="docin" id="doc">
+          <h3>Lab report</h3>
+          <p>We measured the swing time of a pendulum for five lengths, from 20 to 100 centimetres. For each length we counted twenty full swings and divided the time by twenty.</p>
+          <p>Longer pendulums swing more slowly. The time grows with the square root of the length, as expected. The weight of the bob made no difference that we could measure.</p>
+          <p>The largest error comes from starting and stopping the watch by hand. Counting more swings makes it smaller.</p>
+        </div>
+      </div></div>
+      <div class="prop p-lines">
+        <button type="button" class="line l-timer" data-for="timer" aria-label="Bring the timer back" disabled><i><i data-left></i></i><span class="num" data-time>25:00</span></button>
+        <button type="button" class="line l-list" data-for="list" aria-label="Bring the list back" disabled><i></i><span>Today</span></button>
+        <button type="button" class="line l-note" data-for="note" aria-label="Bring the note back" disabled><i></i><span>Note</span></button>
+      </div>
+      <div class="prop p-note"><div class="note win" role="group" aria-label="Floating note">
+        <div class="winhead grip"><small>Note</small><button type="button" class="put" aria-label="Put the note away"><svg><use href="#i-edge"/></svg></button></div>
+        <b>Lab moved to room B 14</b>
+        <p>Thursday at 10. Bring the safety glasses and the printed sheet.</p>
+      </div></div>
+    </div>
+  </section>
+
+  <section class="ch dark" id="evening" data-ch="evening">
+    <div class="cap">
+      <h2>Evening. Type in the pages once.</h2>
+      <p>The book, today's routine and your goal move together.</p>
+      <p class="try">Move the slider and watch all three.</p>
+    </div>
+    <div class="props">
+      <div class="prop p-eve"><div class="eve">
+        <div class="source">
+          <div class="book" aria-hidden="true">
+            <div class="edge left"><i id="edge-l"></i></div>
+            <div class="page left"><p>I went to the woods because I wished to live deliberately, to front only the essential facts of life, and see if I could not learn what it had to teach.</p><span class="num" id="pg-l">255</span></div>
+            <div class="page right"><p>I did not wish to live what was not life, living is so dear; nor did I wish to practise resignation, unless it was quite necessary.</p><span class="num" id="pg-r">256</span></div>
+            <div class="edge right"><i id="edge-r"></i></div>
+            <div class="leaf" id="leaf"></div>
+          </div>
+          <div class="slide"><label for="pages">Pages you read today <output class="num" id="pages-n" for="pages">0</output></label>
+          <input type="range" id="pages" min="0" max="20" value="0"></div>
+        </div>
+        <svg class="wires" viewBox="0 0 120 600" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M0 230C70 230 50 95 120 95"/><path pathLength="1" d="M0 230C60 230 50 300 120 300"/><path pathLength="1" d="M0 230C70 230 50 505 120 505"/></svg>
+        <ul class="follows">
+          <li><span>The book</span><b>Walden</b><strong class="num"><span id="f-page">256</span> <small>of 352 pages</small></strong><div class="track"><i id="f-book"></i></div></li>
+          <li><span>Today's routine</span><b>Read Walden <svg class="done" id="f-done" aria-hidden="true"><use href="#i-check"/></svg></b><strong class="num"><span id="f-rout">0</span> <small>of 5 pages</small></strong><div class="track"><i id="f-rbar"></i></div></li>
+          <li><span>Your goal</span><b>Finish Walden</b><strong class="num"><span id="f-left">96</span> <small>pages to go</small></strong><div class="track"><i id="f-goal"></i></div></li>
+        </ul>
+      </div></div>
+    </div>
+  </section>
+
+  <section class="ch dark" id="night" data-ch="night">
+    <div class="cap">
+      <h2>Night. The day becomes one point.</h2>
+      <p>It is the share of your plan you did. From 80% on, it was a good day.</p>
+      <p class="say" aria-live="polite"><span class="num"><span data-n>0</span> of 6 done.</span> <span data-msg>5 more and today is a good day.</span></p>
+    </div>
+    <div class="props">
+      <div class="prop p-home"><div class="app">
+        <div class="tb"><img src="site/favicon.svg" width="18" height="18" alt="">Tasksteady<i></i><i></i><i></i></div>
+        <div class="tabrow" aria-hidden="true"><span class=on>Home</span><span>Today</span><span>Tasks</span><span>Focus</span><span>Routines</span><span>Goals</span><span>Notes</span></div>
+        <div class="cols home">
+          <div class="card"><h3>How steady you are</h3>
+            <div class="plot" id="plot" role="img" aria-label="Share of the plan done each day: Monday 100%, Tuesday 75%, Wednesday 100%, Thursday 50%, Friday 75%. Saturday is today.">
+              <div class="axis" aria-hidden="true"><span style="top:0">100%</span><span style="top:50%">50%</span><span style="top:100%">0%</span></div>
+              <div class="area" aria-hidden="true">
+                <div class="rule" style="top:0"></div><div class="rule" style="top:50%"></div><div class="rule" style="top:100%"></div>
+                <div class="good"><span>Good day: 80%</span></div>
+                <svg id="reveal" viewBox="0 0 600 100" preserveAspectRatio="none">
+                  <path class="fill" d="M0 100V0L100 25 200 0 300 50 400 25V100Z"/>
+                  <path class="week" d="M0 0 100 25 200 0 300 50 400 25"/>
+                  <path class="now" id="now-line" d="M400 25 500 100"/>
+                </svg>
+                <i class="dot" style="left:0;top:0"></i><i class="dot" style="left:16.667%;top:25%"></i><i class="dot" style="left:33.333%;top:0"></i><i class="dot" style="left:50%;top:50%"></i><i class="dot" style="left:66.667%;top:25%"></i>
+                <div class="today" id="today-dot" style="top:100%"><i></i><span class="num" id="today-pct">0%</span></div>
+              </div>
+              <div class="days" aria-hidden="true"><span style="left:0">Mon</span><span style="left:16.667%">Tue</span><span style="left:33.333%">Wed</span><span style="left:50%">Thu</span><span style="left:66.667%">Fri</span><b style="left:83.333%">Sat</b><span style="left:100%">Sun</span></div>
+            </div>
+          </div>
+          <div class="card"><h3>Today <span class="num"><span data-n>0</span> of 6</span></h3>
+          <label class="tick q1"><input type="checkbox" data-k="lab"><span>Hand in the lab report</span></label>
+          <label class="tick q2"><input type="checkbox" data-k="weeks"><span>Plan the training weeks</span></label>
+          <label class="tick"><input type="checkbox" data-k="exercise"><span>Exercise</span></label>
+          <label class="tick"><input type="checkbox" data-k="study"><span>Study</span><em class="num"><span data-study>35</span> / 60 min</em></label>
+          <label class="tick"><input type="checkbox" data-k="read"><span>Read Walden</span><em class="num"><span data-read>0</span> / 5 pages</em></label>
+          <label class="tick"><input type="checkbox" data-k="plan"><span>Plan the day</span></label>
+          </div>
+        </div>
+      </div></div>
+    </div>
+  </section>
+
+  <section class="ch dark" id="week" data-ch="week">
+    <div class="cap">
+      <h2>One line shows how steady you are</h2>
+      <p>Tasks and routines count together, one point a day. A day ends at 04:00, so late work still counts for its evening.</p>
+    </div>
+  </section>
+
+  <section class="ch dark" id="digits" data-ch="digits">
+    <div class="cap">
+      <h2><span class="num big">3.9 MB</span> of memory while the timer waits</h2>
+      <p>And 0% CPU when nothing happens.</p>
+    </div>
+  </section>
+
+  <section class="ch dark" id="squares" data-ch="squares">
+    <div class="cap">
+      <h2>One square is Tasksteady</h2>
+      <p>If your PC has 8 GB of memory, each square is 3.9 MB. There are 2,100 of them.</p>
+    </div>
+  </section>
+</div>
+
+<section class="weight" id="weight">
+  <div class="wrap">
+    <table>
+      <caption>Measured on the release build</caption>
+      <thead><tr><th scope="col">What is open</th><th scope="col">Memory</th><th scope="col">CPU, one core</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Timer window, idle</th><td>3.9 MB</td><td>0%</td></tr>
+        <tr><th scope="row">Timer running, list and note floating</th><td>7.7 MB</td><td>0.12%</td></tr>
+        <tr><th scope="row">All three put away as lines</th><td>7.8 MB</td><td>0.12%</td></tr>
+        <tr><th scope="row">Main window open, any page</th><td>9.5 to 11.6 MB</td><td>up to 0.3%</td></tr>
+      </tbody>
+    </table>
+    <p class="fine">CPU use has short peaks now and then. The main window stays under 12 MB with 500 tasks and a year of history. The repository has a script, <code>tools\measure.ps1</code>, so you can measure it yourself.</p>
+  </div>
+</section>
+
+<section class="screens" id="screens">
+  <div class="wrap">
+    <h2>Seven pages, all one click away</h2>
+    <div class="tabs" id="tabs" aria-label="Pages of the app"></div>
+  </div>
+    <div class="panels" id="panels">
+      <figure id="p-home" data-tab="Home"><figcaption>How steady you are by week or by month, and what is left for today.</figcaption><img src="images/home.png" width="1250" height="912" loading="lazy" alt="Home page with the week chart, today's list and focus hours"></figure>
+      <figure id="p-today" data-tab="Today"><figcaption>Routines on the left. On the right, tasks sorted by urgent, important, both or neither.</figcaption><img src="images/today.png" width="1250" height="912" loading="lazy" alt="Today page with routines and the priority matrix"></figure>
+      <figure id="p-tasks" data-tab="Tasks"><figcaption>An inbox, the next seven days and your own lists. Pin one on the screen.</figcaption><img src="images/tasks.png" width="1250" height="912" loading="lazy" alt="Tasks page with the inbox and lists"></figure>
+      <figure id="p-focus" data-tab="Focus"><figcaption>A Pomodoro timer and a stopwatch. Pick a subject, a routine or a task, or just press Start.</figcaption><img src="images/focus.png" width="1250" height="912" loading="lazy" alt="Focus page with the timer and hours per day"></figure>
+      <figure id="p-routines" data-tab="Routines"><figcaption>A simple tick, a number of minutes or pages of a book. The table shows what you kept.</figcaption><img src="images/routines.png" width="1250" height="912" loading="lazy" alt="Routines page with books and the week table"></figure>
+      <figure id="p-goals" data-tab="Goals"><figcaption>For this week, this quarter or the whole year. A goal can follow its tasks or a book.</figcaption><img src="images/goals.png" width="1250" height="912" loading="lazy" alt="Goals page with goals for the week, the quarter and the year"></figure>
+      <figure id="p-notes" data-tab="Notes"><figcaption>Hold something for a moment. Copy it, then delete it.</figcaption><img src="images/notes.png" width="1250" height="912" loading="lazy" alt="Notes page with yellow notes"></figure>
+    </div>
+</section>
+
+<section class="data" id="data">
+  <div class="wrap data-grid">
+    <div>
+      <h2>Your data stays with you</h2>
+      <p>Everything is in one file on your computer. The app has no server and sends nothing.</p>
+      <p>Each day it makes a copy and keeps the newest seven. Skip a few days and see.</p>
+      <button class="btn dark" id="next-day" type="button">Skip to tomorrow</button>
+      <p class="sr" id="day-say" aria-live="polite"></p>
+    </div>
+    <div class="files">
+      <div class="file main"><b>tasksteady.db</b><span>%APPDATA%\Tasksteady</span></div>
+      <ol class="copies" id="copies" aria-label="Daily copies, newest first">
+        <li>tasksteady-2027-01-11.db</li><li>tasksteady-2027-01-10.db</li><li>tasksteady-2027-01-09.db</li><li>tasksteady-2027-01-08.db</li><li>tasksteady-2027-01-07.db</li><li>tasksteady-2027-01-06.db</li><li>tasksteady-2027-01-05.db</li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<section class="get" id="get">
+  <div class="wrap">
+    <h2>Ready in two steps</h2>
+    <ol class="steps">
+      <li><h3>Download and open the file</h3><p><a class="btn dark" href="https://github.com/Moha279/Tasksteady/releases/latest/download/Tasksteady-Setup.exe"><svg aria-hidden="true"><use href="#i-down"/></svg>Download for Windows</a></p></li>
+      <li><h3>Click Install</h3><p>A few seconds later Tasksteady opens. It needs no admin rights.</p></li>
+    </ol>
+    <div class="warn">
+      <h3>Windows may say "Windows protected your PC"</h3>
+      <p>The installer has no paid signature yet, so Windows does not know it. Choose <b>More info</b>, then <b>Run anyway</b>. GitHub builds the installer from the public code, and you can <a href="https://github.com/Moha279/Tasksteady/actions/workflows/release.yml">follow each build</a>.</p>
+    </div>
+    <div class="faq">
+      <details><summary>What do I need?</summary><p>Windows 11 on a normal 64-bit PC. There is no version for phones or other systems. The app is in English.</p></details>
+      <details><summary>What does it cost?</summary><p>Nothing. There is no paid version and there are no ads. The code is open under GPL-3.0.</p></details>
+      <details><summary>How do I update it?</summary><p>Download and install it again, even while Tasksteady is open. Your data stays.</p></details>
+      <details><summary>How do I remove it?</summary><p>Open Windows Settings, then Apps, and uninstall Tasksteady. Your tasks and notes are kept until you delete the folder <code>%APPDATA%\Tasksteady</code>.</p></details>
+      <details><summary>How do I go back to a daily copy?</summary><p>Quit Tasksteady from the tray menu. Move <code>tasksteady.db</code>, <code>tasksteady.db-wal</code> and <code>tasksteady.db-shm</code> to another folder. Then copy the file you want from <code>backups</code> and name it <code>tasksteady.db</code>.</p></details>
+      <details><summary>Can I build it myself?</summary><p>Yes. The <a href="https://github.com/Moha279/Tasksteady#install">install guide</a> has the commands, and a text you can give to an AI agent that builds it for you.</p></details>
+    </div>
+  </div>
+</section>
+
+<section class="again" id="again">
+  <div class="sky" aria-hidden="true"><i class="sun" id="sun-2"></i><i class="ground"></i></div>
+  <div class="wrap again-in">
+    <div>
+      <h2>The next day starts at 04:00</h2>
+      <p>Tasksteady is about 7 MB to download, and it installs in a few seconds.</p>
+      <p class="cta">
+        <a class="btn" href="https://github.com/Moha279/Tasksteady/releases/latest/download/Tasksteady-Setup.exe"><svg aria-hidden="true"><use href="#i-down"/></svg>Download for Windows</a>
+        <span>Windows 11, free, GPL-3.0.<br>No account, no cloud, no ads.</span>
+      </p>
+    </div>
+    <div class="echo" id="echo" aria-hidden="true" inert><img src="images/home.png" width="1250" height="912" loading="lazy" alt=""></div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <a class="brand" href="#top"><img src="site/favicon.svg" width="30" height="30" alt="">Tasksteady</a>
+    <nav aria-label="Project">
+      <a href="https://github.com/Moha279/Tasksteady">Code on GitHub</a>
+      <a href="https://github.com/Moha279/Tasksteady/issues">Report a bug or an idea</a>
+      <a href="https://github.com/Moha279/Tasksteady/blob/main/LICENSE">GPL-3.0 licence</a>
+    </nav>
+  </div>
+</footer>
+
+<script src="site/vendor/gsap.min.js"></script>
+<script src="site/vendor/ScrollTrigger.min.js"></script>
+<script src="site/main.js" onerror="document.documentElement.classList.remove('story')"></script>
+</body>
+</html>

@@ -6,6 +6,8 @@ Tasks, routines, goals, reading, notes and a focus timer for Windows 11. While i
 
 [![Download for Windows](docs/images/download.svg)](https://github.com/Moha279/Tasksteady/releases/latest/download/Tasksteady-Setup.exe)
 
+Try the [interactive page](https://moha279.github.io/Tasksteady/) or watch the [full-HD tour](docs/media/demo.mp4).
+
 ![A tour: tick off two things on Home, start the timer from a task, look at Goals and Notes](docs/images/tour.gif)
 
 ## What makes it different
