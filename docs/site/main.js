@@ -337,7 +337,7 @@ if (story) {
     const sat = bits.saturday();
     const cams = tall ? {
       hero: fit([0, 0, 400, 640], [W * .08, below('hero') + 14, W * 1.02, below('hero') + 14 + W * 1.45], 14, -17),
-      morning: fit(plate, [6, below('morning'), W - 6, H - 8], 5, -4),
+      morning: fit(plate, [6, below('morning') + 26, W - 6, H - 8], 5, -4),
       forenoon: fit([4, 40, 392, 480], [8, below('forenoon'), W - 8, H - 30], 5, 8),
       noon: fit(plate, [6, below('noon'), W - 6, H - 8]),
       evening: fit(plate, [6, below('evening'), W - 6, H - 8], 5, -4),
@@ -356,7 +356,7 @@ if (story) {
     const land = { hero: '#062c30', morning: '#78b3ae', forenoon: '#b2d6d1', noon: '#f2b91d', evening: '#0e5054', night: '#052124', week: '#072a2e' };
     const sun = tall ? { hero: [.74, 1.02, 1], morning: [.86, .3, .8], forenoon: [.5, .2, .7], noon: [.5, .12, 1.3], evening: [.86, .93, 1.2], night: [.9, 1.5, 1.2] }
       : { hero: [.7, 1.0, 1.25], morning: [.4, .2, .7], forenoon: [.62, .16, .66], noon: [.5, .02, 1.7], evening: [.95, .8, 1.35], night: [1, 1.6, 1.35] };
-    const moon = tall ? { hero: [.9, .1], morning: [1.2, -.2], evening: [.08, -.2], night: [.88, .17], week: [.88, .1] } : { hero: [.46, .17], morning: [.3, -.2], evening: [.6, -.2], night: [.91, .13], week: [.93, .09] };
+    const moon = tall ? { hero: [.9, .17], morning: [1.2, -.2], evening: [1.2, -.2], night: [1.2, .2], week: [1.2, .2] } : { hero: [.46, .17], morning: [.3, -.2], evening: [.6, -.2], night: [.91, .13], week: [.93, .09] };
 
     gsap.set([props.today, props.home, props.doc, props.eve, props.capture, props.timer, props.list, props.note, '#sun', '#moon'], { clearProps: 'all' });
     Object.assign(cam, cams.hero, { back: 0 });
@@ -366,7 +366,7 @@ if (story) {
     gsap.set('#sun-noon', { opacity: 0 }); gsap.set('#plate-night', { opacity: .55 });
     gsap.set(props.today, { z: 40 }); gsap.set(props.home, { z: 40, y: 900, opacity: 0 });
     gsap.set(props.timer, { z: 150 }); gsap.set(props.list, { z: 95 }); gsap.set(props.note, { z: 190 });
-    gsap.set(props.capture, { z: 210, y: -260, opacity: 0 }); gsap.set(props.doc, { z: 85, y: 1000, opacity: 0 }); gsap.set(props.eve, { z: 50, y: 300, opacity: 0 }); gsap.set(props.lines, { z: 6 });
+    gsap.set(props.capture, { z: tall ? 60 : 210, y: -260, opacity: 0 }); gsap.set(props.doc, { z: 85, y: 1000, opacity: 0 }); gsap.set(props.eve, { z: 50, y: 300, opacity: 0 }); gsap.set(props.lines, { z: 6 });
     gsap.set(tilt, { autoAlpha: 1 });
     gsap.set('.stage .cap', { autoAlpha: 0, y: 0 }); gsap.set(caps.hero, { autoAlpha: 1 }); gsap.set('.skip-story', { autoAlpha: 0 });
 
@@ -407,9 +407,9 @@ if (story) {
     // night: the app comes back on its Home page
     tl.to(props.eve, { y: -420, z: 260, opacity: 0, duration: .45, ease: 'power2.in' }, 8.6)
       .to(props.home, { y: 0, opacity: 1, duration: .6, ease: 'power3.out' }, 8.8)
-      .fromTo('#reveal', { clipPath: 'inset(-10% 100% -10% -2%)' }, { clipPath: 'inset(-10% -2% -10% -2%)', duration: .5, ease: 'none' }, 9.2)
-      .fromTo('#plot .dot', { scale: 0 }, { scale: 1, duration: .12, stagger: .07, ease: 'back.out(2)' }, 9.22)
-      .fromTo(live, { rise: 0 }, { rise: 1, duration: .5, ease: 'power2.inOut' }, 9.72);
+      .fromTo('#reveal', { clipPath: 'inset(-10% 100% -10% -2%)' }, { clipPath: 'inset(-10% -2% -10% -2%)', duration: .4, ease: 'none' }, 8.9)
+      .fromTo('#plot .dot', { scale: 0 }, { scale: 1, duration: .12, stagger: .07, ease: 'back.out(2)' }, 8.92)
+      .fromTo(live, { rise: 0 }, { rise: 1, duration: .3, ease: 'power2.inOut' }, 9.1);
     // out: the desktop becomes Saturday's point
     tl.to(tilt, { autoAlpha: 0, duration: .08, ease: 'none' }, 11.32);
     tl.to('#ground', { y: H * .4, duration: .6 }, 10.6);
@@ -444,7 +444,7 @@ if (story) {
     chapter = Object.keys(AT).reduce((c, n) => (t >= (AT[n][0] + (AT[c][1])) / 2 ? n : c), 'hero');
     if (chapter !== update.chapter) {
       update.chapter = chapter;
-      const on = { hero: ['today', 'timer', 'list', 'note'], morning: ['today', 'capture', 'timer', 'list', 'note'], forenoon: ['timer', 'list', 'note'], noon: ['timer', 'list', 'note', 'doc', 'lines'], evening: ['eve', 'lines', 'timer', 'list', 'note'], night: ['home', 'lines', 'timer', 'list', 'note'] }[chapter] || [];
+      const on = { hero: ['today', 'timer', 'list', 'note', 'lines'], morning: ['today', 'capture', 'timer', 'list', 'note', 'lines'], forenoon: ['timer', 'list', 'note', 'lines'], noon: ['timer', 'list', 'note', 'doc', 'lines'], evening: ['eve', 'lines', 'timer', 'list', 'note'], night: ['home', 'lines', 'timer', 'list', 'note'] }[chapter] || [];
       for (const k in props) props[k].classList.toggle('off', !on.includes(k));
     }
     const h = hourAt(t), five = Math.round(h * 12) * 5;

@@ -255,6 +255,8 @@ html.js:not(.story) #forenoon .try{display:block}
 .stage .win{cursor:grab;user-select:none;touch-action:pan-y}
 .stage .win.drag{cursor:grabbing}
 .stage .grip{touch-action:none}
+/* The tilted desktop reaches behind these layers, and put-away windows leave empty frames, so both must let clicks through. */
+#tilt,#world,.stage .prop{pointer-events:none}.stage .prop>*{pointer-events:auto}
 .stage .p-lines{inset:0;pointer-events:none}
 .stage .line{pointer-events:auto;opacity:0}
 .stage .line:disabled{pointer-events:none}
@@ -314,9 +316,9 @@ html.js:not(.story) #forenoon .try{display:block}
 .tall .doc{height:566px}
 .tall .docin{padding:20px 22px;font-size:17px;line-height:1.45}.tall .docin h3{font-size:30px}.tall .docin p{margin-top:12px}
 .tall .l-timer{left:14px;width:116px}.tall .l-list{left:142px;width:116px}.tall .l-note{left:270px;width:116px}
-.tall .p-eve{left:12px;top:26px;width:376px}
+.tall .p-eve{left:12px;top:44px;width:376px}
 .tall .plot{height:236px;padding:24px 18px 30px 42px}.tall .axis{top:24px;bottom:30px}.tall .days{inset:auto 18px 0 42px;height:22px;font-size:13px}
-.tall .today span{left:auto;right:18px;font-size:19px}
+.tall .today span{left:auto;right:-20px;top:-32px;font-size:19px}
 .tall .good span{font-size:13px;top:-22px}
 .tall .cols.home{grid-template-columns:1fr;padding-top:8px;gap:8px}
 .tall .card{padding:8px 12px}.tall .card h3{font-size:19px;padding-bottom:4px}.tall .card h3::before{height:17px;top:1px}
@@ -325,8 +327,8 @@ html.js:not(.story) #forenoon .try{display:block}
 .tall .home .card:last-child{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}.tall .home .card:last-child h3{grid-column:1/-1}
 .tall .stage .cap{left:18px;right:18px;top:56px}
 .tall .stage .c-hero{top:0}
-.tall .c-hero .bar{padding-block:12px}
-.tall .c-hero nav a:not(:nth-child(n+3)){display:none}
+.tall .c-hero .bar{padding-block:34px 6px}
+.tall .c-hero nav a:not(:nth-child(3)){display:none}
 .tall .c-hero h1{font-size:clamp(34px,10.4vw,62px)}
 .tall .c-hero .lead{font-size:18px;margin-top:12px}
 .tall .c-hero .cta{margin-top:18px;gap:8px 18px}
@@ -431,7 +433,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:12px 40px;justify-content:space-bet
 
 @media(max-width:900px){
   .ch,.ch.hero,.data-grid,.again-in{grid-template-columns:minmax(0,1fr)}
-  .again-in{gap:70px}
+  .again-in{gap:110px}
   html:not(.story) .eve{grid-template-columns:minmax(0,1fr);gap:24px}
   html:not(.story) .wires{display:none}
   .hero .bar nav a:nth-child(-n+3){display:none}
@@ -454,7 +456,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:12px 40px;justify-content:space-bet
   .warn{padding:22px 20px}
   .js .panels{height:calc(var(--w)*.73 + 130px)}
   .echo .p-list{display:none}
-  .echo .p-timer{width:250px;top:-20%}.echo .p-note{width:240px;bottom:-34%}
+  .echo .p-timer{width:250px;left:4%;top:-14%}.echo .p-note{width:240px;bottom:-34%}
   .again{padding-bottom:170px}
 }
 @media(prefers-reduced-motion:reduce){
