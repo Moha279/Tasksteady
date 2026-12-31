@@ -12,7 +12,7 @@ if ($packages.Count -lt 20) { throw "Only $($packages.Count) packages found." }
 $text = foreach ($p in $packages) {
     "`n$('=' * 78)`n$($p.name) $($p.version)`nLicence: $($p.license)`n$($p.repository)`n"
     Get-ChildItem (Split-Path $p.manifest_path) -Recurse -Depth 1 -File |
-        Where-Object Name -match '^(licen[cs]e|copying|notice|copyright|unlicense|GPL-3)' | ForEach-Object { "--- $($_.Name)`n"; Get-Content $_ -Raw }
+        Where-Object Name -match '^(licen[cs]e|copying|notice|copyright|unlicense|GPL-3|apache|mit|bsd|third[_-]party)' | ForEach-Object { "--- $($_.Name)`n"; Get-Content $_ -Raw }
 }
 "Tasksteady contains these packages. Slint is used under GPL-3.0.", $text | Set-Content $Path -Encoding utf8
 "$($packages.Count) packages"

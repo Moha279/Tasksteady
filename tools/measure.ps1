@@ -78,7 +78,7 @@ function Save-Picture([string]$title, [string]$name) {
 function Measure-App([string]$situation, [double]$memory, [double]$cpu) {
     Start-Sleep -Milliseconds 1200
     # Cycles, because Windows counts processor time in steps of 15.6 ms: too coarse for a few seconds.
-    $start = $end = [ulong]0
+    $start = $end = [uint64]0
     $null = [Measure.Win]::QueryProcessCycleTime($app.Handle, [ref]$start)
     $clock = [Diagnostics.Stopwatch]::StartNew()
     Start-Sleep $Seconds
