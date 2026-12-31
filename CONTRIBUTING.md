@@ -45,6 +45,8 @@ cargo clippy --all-targets -- -D warnings
 | `src/win.rs` | The only file that calls Win32 |
 | `src/ui_tests.rs` | Runs the real screens without a window |
 | `ui/` | Slint files, one per window or page |
+| `tools/` | Build, install, icon, licence, and measurement PowerShell scripts plus Inno Setup script |
+| `docs/` | Screenshots and GitHub Pages showcase site |
 
 ## A new version
 

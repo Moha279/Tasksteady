@@ -83,7 +83,7 @@ Press **Ctrl+Shift+Space** in any app to write down a task. End it with `!1` to 
 
 You need Windows 11 on a normal 64-bit PC.
 
-**Windows may say "Windows protected your PC".** The installer has no paid signature yet, so Windows does not know it. Choose **More info**, then **Run anyway**. GitHub builds the installer from the code on this page; you can follow [each build](https://github.com/Moha279/Tasksteady/actions/workflows/release.yml). If you would rather build it yourself, use one of the two ways below.
+**Windows may say "Windows protected your PC".** The installer has no paid signature yet, so Windows does not know it. Before clicking **More info** then **Run anyway**, you can verify the download against the published `Tasksteady-Setup.exe.sha256` checksum on the release page (`Get-FileHash Tasksteady-Setup.exe -Algorithm SHA256`). GitHub builds the installer from the code on this page; you can follow [each build](https://github.com/Moha279/Tasksteady/actions/workflows/release.yml). If you would rather build it yourself, use one of the two ways below.
 
 To update, do the same again, even while Tasksteady is open. Your data stays. To remove it, open Windows Settings, then Apps, and uninstall Tasksteady. Your tasks and notes are kept until you delete the folder `%APPDATA%\Tasksteady`.
 
@@ -142,8 +142,10 @@ Each day it makes a copy in `%APPDATA%\Tasksteady\backups` and keeps the newest 
 
 ## Take part
 
-Found a bug or have an idea? [Open an issue](https://github.com/Moha279/Tasksteady/issues). To change something yourself, fork the project and send a pull request. [CONTRIBUTING.md](CONTRIBUTING.md) explains how the code is laid out and how to try it on sample data.
+Found a bug or have an idea? [Open an issue](https://github.com/Moha279/Tasksteady/issues). To change something yourself, fork the project and send a pull request. [CONTRIBUTING.md](CONTRIBUTING.md) explains how the code is laid out and how to try it on sample data. Report security issues privately via [SECURITY.md](SECURITY.md).
 
 ## Licence
 
 [GPL-3.0](LICENSE). You may use, change and share Tasksteady. If you share a changed version, share its code under the same licence. Slint is used under GPL-3.0 as well.
+
+Note for the static website in `docs/`: `docs/site/vendor/` bundles GSAP 3.15.1 under the [GSAP Standard License](docs/site/vendor/README.txt) (not GPL-3.0), and `docs/site/fonts/` bundles Sofia Sans under SIL OFL 1.1. Neither is part of the desktop binary.
