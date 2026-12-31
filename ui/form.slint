@@ -13,14 +13,18 @@ component Question inherits VerticalLayout {
 // One form for everything that can be added or edited.
 export component FormDialog inherits Rectangle {
     property <bool> sure;
+    property <int> editing: Form.id;
+    changed editing => { root.sure = false; }
+    property <FormKind> editing-kind: Form.kind;
+    changed editing-kind => { root.sure = false; }
     property <bool> named: Form.kind != FormKind.log-pages;
     background: #12282a59;
     // A click beside the form closes it, like Cancel.
-    TouchArea { clicked => { Form.cancel(); } }
+    TouchArea { clicked => { root.sure = false; Form.cancel(); } }
     keys := FocusScope {
         focus-on-click: false;
         key-pressed(event) => {
-            if (event.text == Key.Escape) { Form.cancel(); return accept; }
+            if (event.text == Key.Escape) { root.sure = false; Form.cancel(); return accept; }
             reject
         }
         Rectangle {
@@ -181,12 +185,12 @@ export component FormDialog inherits Rectangle {
                         tint: Theme.late;
                         clicked => {
                             // Tasks go to the trash. Everything else is gone, so it asks once more.
-                            if (root.sure || Form.kind == FormKind.task) { Form.delete(); } else { root.sure = true; }
+                            if (root.sure || Form.kind == FormKind.task) { root.sure = false; Form.delete(); } else { root.sure = true; }
                         }
                     }
                     Rectangle { horizontal-stretch: 1; }
-                    Button { text: "Cancel"; clicked => { Form.cancel(); } }
-                    Button { text: Form.save-text; main: true; clicked => { Form.save(); } }
+                    Button { text: "Cancel"; clicked => { root.sure = false; Form.cancel(); } }
+                    Button { text: Form.save-text; main: true; clicked => { root.sure = false; Form.save(); } }
                 }
             }
         }
