@@ -743,7 +743,7 @@ pub fn check_text(check: Check, today: Day) -> String {
     match check {
         Check::Nothing => String::new(),
         Check::Running => "Checking…".into(),
-        Check::Newest(at) if at.date() == today => at.format("You have the newest version. Checked today at %H:%M.").to_string(),
+        Check::Newest(at) if logical_day(at) == today => at.format("You have the newest version. Checked today at %H:%M.").to_string(),
         Check::Newest(at) => format!("You have the newest version. Checked on {}.", copy_text(at, today)),
         Check::Failed => "Could not check. Look at your connection and try again.".into(),
     }
@@ -1125,6 +1125,8 @@ mod tests {
         assert_eq!(check_text(Check::Newest(at), today), "You have the newest version. Checked today at 09:14.");
         let later = today + Days::new(1);
         assert_eq!(check_text(Check::Newest(at), later), "You have the newest version. Checked on 1 January, 09:14.");
+        let night = later.and_hms_opt(1, 30, 0).unwrap();
+        assert_eq!(check_text(Check::Newest(night), today), "You have the newest version. Checked today at 01:30.");
         assert_eq!(check_text(Check::Failed, today), "Could not check. Look at your connection and try again.");
     }
 }

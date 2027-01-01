@@ -43,6 +43,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Named after the data file, so a development run does not wake the user's own Tasksteady.
     let name = db::instance_name(&path);
     if !win::claim_single_instance(&name, || app::App::from_thread(|app| app.open_main())) {
+        if back.is_some() {
+            win::tell("Tasksteady was opened again in the meantime. Nothing was changed. You can choose the day again.");
+        }
         return Ok(());
     }
     win::on_quit_request(|| app::App::from_thread(|_| {

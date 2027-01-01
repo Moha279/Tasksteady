@@ -159,8 +159,8 @@ component Files inherits VerticalLayout {
             }
         }
         Text {
-            height: 36px;
-            text: root.chosen.day == "" ? "" : "Everything returns to how it was on " + root.chosen.text + ". What you have now is kept in its own file, so nothing is lost. Tasksteady closes and opens again.";
+            min-height: 36px;
+            text: root.chosen.day == "" ? "" : "Everything returns to how it was on " + root.chosen.text + ". What you have now is kept in its own file in the data folder, so nothing is lost. Tasksteady closes and opens again.";
             color: Theme.soft;
             font-size: 12.5px;
             wrap: word-wrap;

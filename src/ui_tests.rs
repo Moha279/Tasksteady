@@ -1021,7 +1021,7 @@ fn settings_fits_the_smallest_window() {
     let screen = Screen::open(7, 0);
     let data = Data::get(&screen.main);
     data.set_settings_part(1);
-    let copy = |d| CopyRow { day: format!("2027-02-{d}").into(), text: format!("{d} February, 08:12").into() };
+    let copy = |d| CopyRow { day: format!("2027-02-{d}").into(), text: format!("{d} September 2026, 08:12").into() };
     data.set_copies(ModelRc::new(VecModel::from_iter((10..17).map(copy))));
     data.set_update_new("1.3.0".into());
     data.set_update_text("Could not check. Look at your connection and try again.".into());
@@ -1034,6 +1034,9 @@ fn settings_fits_the_smallest_window() {
         drag(&screen.window, &[(x, y)]);
         screen.draw();
     }
+    // A third line of the explanation would reach down to the buttons, which begin at 434.
+    let row = |y: usize| screen.pixels.borrow()[y * WIDTH + 240..y * WIDTH + 870].to_vec();
+    assert!((425..433).all(|y| row(y).iter().all(|p| *p == Rgb8Pixel::new(255, 255, 255))));
     (430..570).step_by(8).for_each(|y| drag(&screen.window, &[(280.0, y as f32)]));
     assert_eq!(*days.borrow(), ["2027-02-16"]);
     data.set_settings_part(2);
