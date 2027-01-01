@@ -14,6 +14,7 @@ use tasksteady::settings::{self, Mode};
 use tasksteady::tasks;
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, Weak};
 use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
@@ -27,6 +28,7 @@ pub enum Gone {
 
 pub struct App {
     pub db: Db,
+    db_path: PathBuf,
     pub timer: RefCell<focus::Timer>,
     pub window: TimerWindow,
     /// What the next session is for, chosen on the Focus page.
@@ -70,12 +72,21 @@ pub fn today() -> Day {
     logical_day(Local::now().naive_local())
 }
 
+/// Connects a Slint callback to an `App` method through a weak reference.
+macro_rules! on {
+    ($self:expr, $target:expr, $event:ident, |$app:ident $(, $arg:ident)*| $body:expr) => {
+        let weak = std::rc::Rc::downgrade($self);
+        $target.$event(move |$($arg),*| weak.upgrade().map(|$app| $body).unwrap_or_default());
+    };
+}
+pub(crate) use on;
+
 thread_local! {
     static RUNNING: RefCell<std::rc::Weak<App>> = const { RefCell::new(std::rc::Weak::new()) };
 }
 
 impl App {
-    pub fn start(db: Db) -> Result<Rc<Self>, Box<dyn std::error::Error>> {
+    pub fn start(db: Db, db_path: PathBuf) -> Result<Rc<Self>, Box<dyn std::error::Error>> {
         let mut timer = focus::Timer::new(
             settings::get(&db, "timer_length")?.and_then(|v| Length::read(&v)).unwrap_or(Length::Down(55)),
         );
@@ -105,6 +116,7 @@ impl App {
             tray,
             second: Timer::default(),
             db,
+            db_path,
         });
         RUNNING.set(Rc::downgrade(&app));
         app.connect_timer();
@@ -168,7 +180,7 @@ impl App {
             self.place.new_day(before, now);
             self.chosen.replace(Target::plain());
             self.check(score::start_day(&self.db, now));
-            let failed = db::daily_copy(&self.db, &db::default_path(), now).err().map(|e| e.to_string());
+            let failed = db::daily_copy(&self.db, &self.db_path, now).err().map(|e| e.to_string());
             self.tell_copy_failed(failed.as_deref());
             self.refresh();
             self.wait_for_next_day();
@@ -433,28 +445,22 @@ impl App {
 
     fn connect_timer(self: &Rc<Self>) {
         let w = &self.window;
-        macro_rules! on {
-            ($event:ident, |$app:ident $(, $arg:ident)*| $body:expr) => {
-                let weak = Rc::downgrade(self);
-                w.$event(move |$($arg),*| if let Some($app) = weak.upgrade() { $body });
-            };
-        }
-        on!(on_cycle_length, |app| app.cycle_length());
-        on!(on_play_pause, |app| app.play_pause());
-        on!(on_stop, |app| app.stop_focus());
-        on!(on_finish_task, |app| {
+        on!(self, w, on_cycle_length, |app| app.cycle_length());
+        on!(self, w, on_play_pause, |app| app.play_pause());
+        on!(self, w, on_stop, |app| app.stop_focus());
+        on!(self, w, on_finish_task, |app| {
             if let Some(t) = app.timer_task() {
                 app.finish_task(t.id, t.done_day.is_none());
             }
         });
-        on!(on_take_break, |app| app.take_break());
-        on!(on_set_pill, |app, on| app.set_mode(if on { Mode::Pill } else { Mode::Card }));
-        on!(on_to_edge, |app| app.later(|app| {
+        on!(self, w, on_take_break, |app| app.take_break());
+        on!(self, w, on_set_pill, |app, on| app.set_mode(if on { Mode::Pill } else { Mode::Card }));
+        on!(self, w, on_to_edge, |app| app.later(|app| {
             app.check(app.float.put_away());
             app.refresh_timer();
         }));
-        on!(on_put_out, |app| app.later(|app| app.show_timer(false)));
-        on!(on_fade, |app, value, last| app.window.set_transparency(app.float.fade(value, last)));
+        on!(self, w, on_put_out, |app| app.later(|app| app.show_timer(false)));
+        on!(self, w, on_fade, |app, value, last| app.window.set_transparency(app.float.fade(value, last)));
     }
 
     // ---- the floating window
@@ -550,11 +556,24 @@ pub fn state_of(phase: Phase) -> TimerState {
 
 /// `show` only asks for a native window. This runs `act` as soon as it exists.
 pub fn when_created<T: ComponentHandle + 'static>(window: Weak<T>, act: impl FnOnce(T, HWND) + 'static) {
-    Timer::single_shot(Duration::ZERO, move || {
+    when_created_try(window, act, 0);
+}
+
+fn retry_delay(attempt: u8) -> Option<Duration> {
+    match attempt {
+        0..5 => Some(Duration::ZERO),
+        5..50 => Some(Duration::from_millis(16)),
+        _ => None,
+    }
+}
+
+fn when_created_try<T: ComponentHandle + 'static>(window: Weak<T>, act: impl FnOnce(T, HWND) + 'static, attempt: u8) {
+    let Some(delay) = retry_delay(attempt) else { return };
+    Timer::single_shot(delay, move || {
         let Some(w) = window.upgrade().filter(|w| w.window().is_visible()) else { return };
         match win::hwnd(w.window()) {
             Some(h) => act(w, h),
-            None => when_created(window, act),
+            None => when_created_try(window, act, attempt + 1),
         }
     });
 }
@@ -582,4 +601,22 @@ pub fn icon(size: u32) -> Image {
         *pixel = Rgba8Pixel { r: mix(14.0), g: mix(90.0), b: mix(94.0), a: (alpha * 255.0) as u8 };
     }
     Image::from_rgba8(pixels)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::retry_delay;
+    use std::time::Duration;
+
+    #[test]
+    fn when_created_retries_with_backoff_then_stops() {
+        for attempt in 0..5 {
+            assert_eq!(retry_delay(attempt), Some(Duration::ZERO));
+        }
+        for attempt in 5..50 {
+            assert_eq!(retry_delay(attempt), Some(Duration::from_millis(16)));
+        }
+        assert_eq!(retry_delay(50), None);
+        assert_eq!(retry_delay(255), None);
+    }
 }

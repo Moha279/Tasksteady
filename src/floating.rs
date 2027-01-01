@@ -271,6 +271,10 @@ impl<T: ComponentHandle + 'static> Floater<T> {
     }
 
     pub fn hide(&self) -> Result<(), PlatformError> {
+        if self.window.upgrade().is_some_and(|w| w.window().is_visible()) {
+            self.save_soon.stop();
+            self.save();
+        }
         self.hide_line()?;
         self.hide_window()
     }

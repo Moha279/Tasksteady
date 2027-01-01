@@ -693,3 +693,77 @@ fn a_subject_can_be_opened_to_delete_it() {
     click_right_side();
     assert_eq!(*opened.borrow(), BTreeSet::from([7]));
 }
+
+#[test]
+fn priority_picker_selects_all_four_with_quadrant_dots() {
+    let screen = Screen::open(0, 0);
+    let form = Form::get(&screen.main);
+    form.set_kind(FormKind::Task);
+    form.set_priority(3);
+    form.set_heading("New task".into());
+    form.set_save_text("Add".into());
+    screen.main.invoke_open_form();
+    screen.draw();
+    let find_dot = |rgb: (u8, u8, u8), ys: std::ops::RangeInclusive<usize>| -> (usize, f32, f32) {
+        let pixels = screen.pixels.borrow();
+        let (mut count, mut sx, mut sy) = (0usize, 0usize, 0usize);
+        for y in ys {
+            for x in 280..720 {
+                let p = pixels[y * WIDTH + x];
+                if p.r.abs_diff(rgb.0) <= 2 && p.g.abs_diff(rgb.1) <= 2 && p.b.abs_diff(rgb.2) <= 2 {
+                    count += 1;
+                    sx += x;
+                    sy += y;
+                }
+            }
+        }
+        if count == 0 { (0, 0.0, 0.0) } else { (count, sx as f32 / count as f32, sy as f32 / count as f32) }
+    };
+    let (c1, q1_x, q1_y) = find_dot((0xcf, 0x3d, 0x3d), 100..=600);
+    let (c2, _q2_x, q2_y) = find_dot((0xb2, 0x73, 0x00), 100..=600);
+    let (c3, q3_x, q3_y) = find_dot((0x3a, 0x6b, 0xd0), 100..=600);
+    assert!(c1 > 20 && c2 > 20 && c3 > 20, "dots visible: {c1}, {c2}, {c3}");
+    assert!((q1_y - q2_y).abs() <= 2.0, "q1 ({q1_y}) and q2 ({q2_y}) share the top row");
+    assert!(q3_y > q1_y + 20.0, "q3 ({q3_y}) sits on the second row below q1 ({q1_y})");
+    let (_, q2_x, q2_y) = find_dot((0xb2, 0x73, 0x00), 100..=600);
+
+    drag(&screen.window, &[(q1_x + 15.0, q1_y)]);
+    screen.draw();
+    assert_eq!(form.get_priority(), 0);
+    assert_eq!(find_dot((0xcf, 0x3d, 0x3d), 100..=600).0, 0, "selected dot turns white");
+
+    drag(&screen.window, &[(q2_x + 15.0, q2_y)]);
+    screen.draw();
+    assert_eq!(form.get_priority(), 1);
+
+    drag(&screen.window, &[(q3_x + 15.0, q3_y)]);
+    screen.draw();
+    assert_eq!(form.get_priority(), 2);
+
+    let y_lo = (q3_y as usize).saturating_sub(6);
+    let y_hi = q3_y as usize + 6;
+    let (c4, q4_x, q4_y) = find_dot((0x7f, 0x8c, 0x8e), y_lo..=y_hi);
+    assert!(c4 > 20, "q4 dot visible on row 2: {c4}");
+    drag(&screen.window, &[(q4_x + 15.0, q4_y)]);
+    screen.draw();
+    assert_eq!(form.get_priority(), 3);
+}
+
+#[test]
+fn done_list_shows_truncation_note_at_limit() {
+    let screen = Screen::open(1, 2);
+    let data = Data::get(&screen.main);
+    data.set_list(-2);
+    data.set_list_title("Done".into());
+    screen.draw();
+    let header_ink = || -> usize {
+        let pixels = screen.pixels.borrow();
+        let white = Rgb8Pixel::new(255, 255, 255);
+        (72..106).map(|y| pixels[y * WIDTH + 650..y * WIDTH + 960].iter().filter(|p| **p != white).count()).sum()
+    };
+    assert_eq!(header_ink(), 0);
+    let row = |id| TaskRow { id, title: format!("Task {id}").into(), quadrant: 1, ..Default::default() };
+    data.set_tasks(ModelRc::from(Rc::new(VecModel::from_iter((1..=500).map(row)))));
+    screen.draw();
+    assert!(header_ink() > 40, "expected truncation note in Panel header");
+}
