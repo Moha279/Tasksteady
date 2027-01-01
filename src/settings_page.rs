@@ -174,6 +174,9 @@ impl App {
 
     /// The shortcut was used in any app. While new keys are awaited, it means: keep these.
     pub fn hotkey_pressed(self: &Rc<Self>) {
+        if self.is_dark() {
+            return;
+        }
         if self.keys_state.get().waits() {
             self.wait_for_keys(false);
         } else {
@@ -224,9 +227,13 @@ impl App {
 
     /// Tells that the timer or a break has ended.
     pub fn play_sound(&self) {
-        if self.check(settings::flag(&self.db, "sound")).flatten() != Some(false) {
+        if self.sound_on() {
             win::play_done_sound();
         }
+    }
+
+    pub fn sound_on(&self) -> bool {
+        self.check(settings::flag(&self.db, "sound")).flatten() != Some(false)
     }
 }
 
@@ -235,30 +242,14 @@ mod tests {
     use super::*;
     use crate::app::now_ms;
     use crate::main_window::SETTINGS;
+    use crate::ui_tests::headless_app;
     use chrono::Days;
-    use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
-    use slint::platform::{Platform, WindowAdapter};
-    use slint::{Model, PlatformError};
+    use slint::Model;
     use tasksteady::focus::Target;
 
-    struct Headless;
-
-    impl Platform for Headless {
-        fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
-            Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
-        }
-    }
-
-    /// The whole app on its Settings page, with data from yesterday and the shortcut off. Its timers never run,
-    /// so nothing reaches the screen or the tray.
+    /// The whole app on its Settings page.
     fn app(name: &str) -> Rc<App> {
-        let dir = std::env::temp_dir().join(format!("tasksteady-app-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let path = dir.join("tasksteady.db");
-        let db = db::open(&path, crate::app::today() - Days::new(1)).unwrap();
-        settings::set_flag(&db, "quick_add_on", false).unwrap();
-        slint::platform::set_platform(Box::new(Headless)).unwrap();
-        let app = App::start(db, path).unwrap();
+        let app = headless_app(name);
         app.place.tab.set(SETTINGS);
         app.open_main();
         app

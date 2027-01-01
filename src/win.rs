@@ -1,5 +1,4 @@
 //! Every Win32 call lives here.
-#![cfg_attr(not(test), expect(dead_code))]
 
 use tasksteady::eyes::{self, Dot};
 use tasksteady::settings::Rect;
@@ -38,6 +37,25 @@ pub fn make_line(h: HWND) {
     float(h, WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE, DWMWCP_DONOTROUND);
 }
 
+/// The warning before an eye break, at the bottom right of the screen in use. A click on it takes the
+/// keyboard from nobody.
+pub fn make_warning(h: HWND) {
+    float(h, WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE, DWMWCP_ROUND);
+    set_opacity(h, 0);
+    let Some(s) = screen_of(foreground()) else { return };
+    // Twice, because the window gets another size when it reaches a screen with another scale.
+    for _ in 0..2 {
+        let mut r = RECT::default();
+        if unsafe { GetWindowRect(h, &mut r) }.is_ok() {
+            let (w, height) = (r.right - r.left, r.bottom - r.top);
+            // 16 from the edges, where the window is 62 high.
+            let gap = height * 16 / 62;
+            let (x, y) = (s.x + s.w - w - gap, s.y + s.h - height - gap);
+            let _ = unsafe { SetWindowPos(h, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
+        }
+    }
+}
+
 fn float(h: HWND, bits: WINDOW_EX_STYLE, corners: DWM_WINDOW_CORNER_PREFERENCE) {
     // Windows reads the tool-window style only when a window appears.
     unsafe {
@@ -61,7 +79,7 @@ unsafe extern "system" fn keep_style(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _:
         *style = (*style | bits as u32) & !WS_EX_APPWINDOW.0;
         return LRESULT(0);
     }
-    // The line is the only window with this bit. It has no frame at all.
+    // The line and the eye break warning have this bit. They have no frame at all.
     if msg == WM_STYLECHANGING && l.0 != 0 && w.0 as i32 == GWL_STYLE.0 && bits as u32 & WS_EX_NOACTIVATE.0 != 0 {
         let style = unsafe { &mut (*(l.0 as *mut STYLESTRUCT)).styleNew };
         *style = *style & WS_VISIBLE.0 | WS_POPUP.0;

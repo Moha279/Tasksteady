@@ -1,3 +1,4 @@
+use crate::eye_break::EyeBreak;
 use crate::floating::Floater;
 use crate::main_window::{Main, Place};
 use crate::note_page::FloatingNote;
@@ -48,6 +49,7 @@ pub struct App {
     pub keys: Cell<Keys>,
     pub keys_state: Cell<Quick>,
     pub update: Cell<Check>,
+    pub eyes: EyeBreak,
     second: Timer,
     pub main: RefCell<Option<Main>>,
     pub place: Place,
@@ -125,6 +127,7 @@ impl App {
             keys: Cell::new(keys),
             keys_state: Cell::new(Quick::Off),
             update: Cell::new(Check::Nothing),
+            eyes: EyeBreak::default(),
             second: Timer::default(),
             db,
             db_path,
@@ -135,6 +138,7 @@ impl App {
         app.tell_copy_failed(app.db.copy_error.as_deref());
         app.refresh();
         app.wait_for_next_day();
+        app.count_eyes();
         // Native windows can be reached only once the event loop runs.
         app.later(|app| {
             app.apply_mode();
@@ -364,12 +368,14 @@ impl App {
         self.window.set_task_done(task.is_some_and(|t| t.done_day.is_some()));
     }
 
-    fn tick(self: &Rc<Self>) {
+    pub fn tick(self: &Rc<Self>) {
         let now = now_ms();
         let tick = self.timer.borrow_mut().tick(now);
         match tick {
             Tick::Nothing => return self.refresh_timer(),
             Tick::BreakOver => {
+                // Two sounds at once would say nothing.
+                self.close_eye_break();
                 self.play_sound();
                 self.say("Break is over");
             }
@@ -384,6 +390,7 @@ impl App {
                 }
                 if tick == Tick::TimeUp {
                     self.timer.borrow_mut().rest_by_itself(now);
+                    self.close_eye_break();
                     self.play_sound();
                     if !self.float.state().shown {
                         self.show_timer(true);
@@ -431,6 +438,7 @@ impl App {
         w.set_state(self.shown_state());
         self.float.set_solid(phase == Phase::Finished);
         drop(timer);
+        self.eyes_follow(phase);
         if let Some(main) = &*self.main.borrow() {
             self.show_clock(main);
         }

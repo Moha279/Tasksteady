@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod eye_break;
 mod floating;
 mod focus_page;
 mod home_page;

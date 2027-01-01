@@ -71,6 +71,8 @@ export global Data {
     in property <int> rest;
     in-out property <string> rest-text;
     in property <bool> rest-auto;
+    in property <bool> eye-breaks;
+    in-out property <string> eye-sentence;
     in property <[string]> focus-on;
     in-out property <int> focus-pick;
     in property <[SessionRow]> sessions;
@@ -171,6 +173,10 @@ export global Act {
     callback set-length(text: string);
     callback set-rest(text: string);
     callback set-rest-auto(on: bool);
+    callback set-eye-breaks(on: bool);
+    callback set-eye-sentence(text: string);
+    // The warning and the black screen, now.
+    callback show-eye-break();
     // Both take a place in `Data.focus-on`.
     callback choose(index: int);
     callback assign(session: int, index: int);

@@ -1,7 +1,7 @@
 import { ListView } from "std-widgets.slint";
 import { Theme, Icons } from "theme.slint";
 import { Data, Act, FormKind, TimerState, SubjectRow, SessionRow } from "data.slint";
-import { Keyboard, Press, Icon, Label, Small, Panel, Nothing, Divider, IconButton, LinkButton, Field, Memo, Select, Switch } from "parts.slint";
+import { Tips, Keyboard, Press, Icon, Label, Small, Panel, Nothing, Divider, IconButton, LinkButton, Field, Memo, Select, Switch } from "parts.slint";
 import { Bars } from "bars.slint";
 
 // One row of the settings.
@@ -25,6 +25,29 @@ component Choice inherits Press {
     ring: root.on ? Theme.ink : Theme.kept;
     background: root.on ? Theme.kept : root.hover ? Theme.tint : Theme.paper;
     words := Label { text: root.text; font-size: 13px; font-weight: 600; color: root.on ? white : Theme.ink; horizontal-alignment: center; overflow: clip; }
+}
+
+component EyeBreaks inherits Press {
+    property <color> ink: Data.eye-breaks ? white : Theme.soft;
+    label: "Eye breaks";
+    accessible-role: switch;
+    accessible-checkable: true;
+    accessible-checked: Data.eye-breaks;
+    accessible-description: "Every 20 minutes, look far away for 20 seconds. Works with both timers";
+    ring: Data.eye-breaks ? Theme.ink : Theme.kept;
+    radius: 6px;
+    width: words.preferred-width + 37px;
+    background: Data.eye-breaks ? (self.hover ? Theme.kept-hover : Theme.kept) : self.hover ? Theme.tint : Theme.ground;
+    changed hover => { Tips.over(self.hover ? self.accessible-description : ""); }
+    clicked => { Act.set-eye-breaks(!Data.eye-breaks); }
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 9px;
+        spacing: 5px;
+        cross-axis-alignment: center;
+        Icon { commands: Icons.eye; tint: root.ink; }
+        words := Label { text: "Eye breaks"; font-size: 13px; font-weight: 600; color: root.ink; overflow: clip; }
+    }
 }
 
 // The timer with all its buttons inside the ring.
@@ -135,6 +158,13 @@ component Settings inherits Rectangle {
             text: "Break start";
             Switch { width: 130px; size: 24px; options: ["Manual", "Auto"]; picked: Data.rest-auto ? 1 : 0; opacity: Data.rest > 0 ? 1 : 0.5; chosen(i) => { Act.set-rest-auto(i == 1); } }
         }
+        if Data.eye-breaks: HorizontalLayout {
+            height: 32px;
+            spacing: 4px;
+            cross-axis-alignment: center;
+            Field { height: 28px; label: "Eye break message"; hint: "Your own message"; text <=> Data.eye-sentence; changed text => { Act.set-eye-sentence(self.text); } }
+            LinkButton { text: "Preview"; clicked => { Act.show-eye-break(); } }
+        }
     }
 }
 
@@ -218,6 +248,7 @@ export component Focus inherits HorizontalLayout {
     // A low window gets a smaller ring.
     in property <bool> low;
     property <bool> settings;
+    property <bool> crowded: root.low && root.settings;
     // The session whose note is open.
     property <int> noted;
     spacing: 14px;
@@ -238,7 +269,11 @@ export component Focus inherits HorizontalLayout {
                 padding: 14px;
                 padding-left: 16px;
                 padding-right: 16px;
-                Switch { options: ["Pomodoro", "Stopwatch"]; picked: Data.stopwatch ? 1 : 0; size: 30px; opacity: root.locked || Data.timer == TimerState.break ? 0.65 : 1; chosen(i) => { Act.set-stopwatch(i == 1); } }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Switch { horizontal-stretch: 1; options: ["Pomodoro", "Stopwatch"]; picked: Data.stopwatch ? 1 : 0; size: 30px; opacity: root.locked || Data.timer == TimerState.break ? 0.65 : 1; chosen(i) => { Act.set-stopwatch(i == 1); } }
+                    EyeBreaks { }
+                }
                 Rectangle { height: 12px; }
                 HorizontalLayout {
                     alignment: center;
@@ -270,15 +305,17 @@ export component Focus inherits HorizontalLayout {
                     }
                 }
                 Rectangle {
-                    height: !root.settings ? 0px : Data.stopwatch ? 84px : 116px;
+                    height: !root.settings ? 0px : (Data.stopwatch ? 84px : 116px) + (Data.eye-breaks ? 32px : 0px);
                     clip: true;
                     animate height { duration: 150ms; easing: ease-out; }
                     if root.settings: Settings { y: 8px; height: parent.height - 8px; locked: root.locked; started => { root.settings = false; } }
                 }
                 Rectangle { height: 8px; }
-                Label { height: 26px; text: "Today's sessions"; font-size: 15px; font-weight: 700; }
-                if Data.sessions.length == 0: Nothing { text: "No sessions yet today."; vertical-stretch: 1; }
-                if Data.sessions.length > 0: ListView {
+                // In a low window there is no room for both.
+                if root.crowded: Rectangle { vertical-stretch: 1; }
+                if !root.crowded: Label { height: 26px; text: "Today's sessions"; font-size: 15px; font-weight: 700; }
+                if !root.crowded && Data.sessions.length == 0: Nothing { text: "No sessions yet today."; vertical-stretch: 1; }
+                if !root.crowded && Data.sessions.length > 0: ListView {
                     min-height: 40px;
                     property <int> moves: Keyboard.moves;
                     changed moves => { self.content-y = Keyboard.follow(self.absolute-position, self.width, self.height, self.content-y, self.content-height); }
