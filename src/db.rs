@@ -1,7 +1,8 @@
-use rusqlite::{Connection, ErrorCode, Result};
+use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, Result};
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 pub type Day = chrono::NaiveDate;
 
@@ -116,7 +117,7 @@ pub fn open(path: &Path, today: Day) -> Result<Db, OpenError> {
     }
     let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(failed)?;
     // Before an upgrade changes anything, and also when today has a copy already.
-    let before = if (1..VERSION).contains(&version) { copy_now(&conn, path, today).err() } else { None };
+    let before = if (1..VERSION).contains(&version) { write_copy(&conn, path, today).err() } else { None };
     let mut db = prepare(conn).map_err(failed)?;
     // A failed copy (full disk) must not keep the user out of their data.
     db.copy_error = before.or(daily_copy(&db, path, today).err()).map(|e| e.to_string());
@@ -172,7 +173,12 @@ pub fn daily_copy(db: &Db, path: &Path, today: Day) -> std::io::Result<()> {
     if copy_path(path, today).exists() {
         return Ok(());
     }
-    copy_now(&db.conn, path, today)
+    copy_now(db, path, today)
+}
+
+/// Writes today's copy, over one that is there.
+pub fn copy_now(db: &Db, path: &Path, today: Day) -> std::io::Result<()> {
+    write_copy(&db.conn, path, today)
 }
 
 fn copy_path(path: &Path, day: Day) -> PathBuf {
@@ -180,8 +186,7 @@ fn copy_path(path: &Path, day: Day) -> PathBuf {
     folder.join("backups").join(format!("{}-{day}.db", name_of(path)))
 }
 
-/// Writes today's copy, over one that is there.
-fn copy_now(conn: &Connection, path: &Path, today: Day) -> std::io::Result<()> {
+fn write_copy(conn: &Connection, path: &Path, today: Day) -> std::io::Result<()> {
     let folder = path.parent().unwrap_or(Path::new("."));
     let backups = folder.join("backups");
     let copy = copy_path(path, today);
@@ -222,20 +227,88 @@ fn copies(path: &Path) -> Vec<PathBuf> {
     found
 }
 
+/// The days there is a copy of, newest first, and when each was written.
+pub fn copy_list(path: &Path) -> Vec<(Day, Option<SystemTime>)> {
+    let start = name_of(path).len() + 1;
+    let of = |copy: PathBuf| {
+        let day = name_of(&copy).get(start..)?.parse().ok()?;
+        Some((day, fs::metadata(&copy).and_then(|file| file.modified()).ok()))
+    };
+    copies(path).into_iter().rev().filter_map(of).collect()
+}
+
 /// Puts `copy` in place of `path`. The damaged file is kept beside it as `tasksteady-damaged-<n>.db`.
 pub fn restore(path: &Path, copy: &Path) -> std::io::Result<()> {
+    // What the damaged file said about update checks is not known, so the user is asked again.
+    replace(path, copy, None, "damaged")
+}
+
+/// Returns to the copy of `day`. The present file is kept beside it as `tasksteady-before-going-back-<n>.db`.
+pub fn go_back(path: &Path, day: Day) -> std::io::Result<()> {
+    // An old copy must not switch on update checks that the user has switched off since.
+    let answer = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .and_then(|now| now.query_row("SELECT value FROM setting WHERE key = 'update_check'", [], |r| r.get(0)).optional())
+        .unwrap_or_default();
+    replace(path, &copy_path(path, day), answer, "before-going-back")
+}
+
+fn replace(path: &Path, copy: &Path, answer: Option<String>, aside: &str) -> std::io::Result<()> {
+    let incoming = path.parent().unwrap_or(Path::new(".")).join("tasksteady-restoring.tmp");
+    let result = make_ready(copy, &incoming, answer).and_then(|()| swap(path, &incoming, aside));
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = fs::remove_file(with_suffix(&incoming, suffix));
+    }
+    result
+}
+
+/// Does everything that can fail before a file is moved: checks the copy and upgrades an older one.
+/// `open` would upgrade it too, but first write it over today's copy.
+fn make_ready(copy: &Path, incoming: &Path, answer: Option<String>) -> std::io::Result<()> {
+    for suffix in ["-wal", "-shm"] {
+        let _ = fs::remove_file(with_suffix(incoming, suffix));
+    }
+    fs::copy(copy, incoming)?;
+    let ready = || {
+        let conn = Connection::open(incoming)?;
+        let check: String = conn.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
+        if check != "ok" {
+            return Err(refused(&check));
+        }
+        let conn = prepare(conn)?.conn;
+        conn.execute("DELETE FROM setting WHERE key = 'update_check'", [])?;
+        if let Some(answer) = answer {
+            conn.execute("INSERT INTO setting(key, value) VALUES('update_check', ?1)", [answer])?;
+        }
+        // Brings everything into the one file that is moved, or fails.
+        conn.query_row("PRAGMA journal_mode=DELETE", [], |_| Ok(()))
+    };
+    ready().map_err(std::io::Error::other)
+}
+
+/// Keeps `path` under a new name and puts `incoming` in its place. After a failure every file is where it was.
+fn swap(path: &Path, incoming: &Path, aside: &str) -> std::io::Result<()> {
     let folder = path.parent().unwrap_or(Path::new("."));
-    let incoming = folder.join("tasksteady-restoring.tmp");
-    fs::copy(copy, &incoming)?;
-    let kept = (1..).map(|n| folder.join(format!("tasksteady-damaged-{n}.db"))).find(|p| ["", "-wal", "-shm"].iter().all(|s| !with_suffix(p, s).exists())).unwrap();
-    // The -wal and -shm files belong to the damaged database and would spoil the restored one.
-    for suffix in ["-wal", "-shm", ""] {
-        let from = with_suffix(path, suffix);
+    let free = |p: &PathBuf| ["", "-wal", "-shm"].iter().all(|s| !with_suffix(p, s).exists());
+    let kept = (1..).map(|n| folder.join(format!("tasksteady-{aside}-{n}.db"))).find(free).unwrap();
+    let mut moved = Vec::new();
+    // The -wal and -shm files belong to the kept database and would spoil the new one.
+    let mut result = ["-wal", "-shm", ""].iter().try_for_each(|suffix| {
+        let (from, to) = (with_suffix(path, suffix), with_suffix(&kept, suffix));
         if from.exists() {
-            fs::rename(from, with_suffix(&kept, suffix))?;
+            fs::rename(&from, &to)?;
+            moved.push((from, to));
+        }
+        Ok(())
+    });
+    result = result.and_then(|()| fs::rename(incoming, path));
+    if let Err(why) = &result {
+        for (from, to) in moved.iter().rev() {
+            if let Err(e) = fs::rename(to, from) {
+                return Err(std::io::Error::other(format!("{why}\nYour data is now in {} ({e})", to.display())));
+            }
         }
     }
-    fs::rename(incoming, path)
+    result
 }
 
 fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
@@ -569,5 +642,131 @@ mod tests {
             open(&path, day(12)).unwrap().conn.query_row("SELECT title FROM wish", [], |r| r.get(0)).unwrap();
         assert_eq!(wish, "See the northern lights");
         assert_eq!(fs::read(dir.join("tasksteady-damaged-1.db")).unwrap(), b"not a database");
+    }
+
+    fn wishes(file: &Path) -> Vec<String> {
+        let conn = Connection::open(file).unwrap();
+        let mut read = conn.prepare("SELECT title FROM wish ORDER BY id").unwrap();
+        read.query_map([], |r| r.get(0)).unwrap().collect::<Result<_>>().unwrap()
+    }
+
+    fn answer(file: &Path) -> Option<String> {
+        Connection::open(file).unwrap().query_row("SELECT value FROM setting WHERE key = 'update_check'", [], |r| r.get(0)).ok()
+    }
+
+    fn set_answer(file: &Path, answer: &str) {
+        let sql = "INSERT OR REPLACE INTO setting(key, value) VALUES('update_check', ?1)";
+        Connection::open(file).unwrap().execute(sql, [answer]).unwrap();
+    }
+
+    /// The copy of day 10 holds "Old". The present file also holds "New", from day 11.
+    fn two_days(dir: &Path) -> PathBuf {
+        let path = dir.join("tasksteady.db");
+        let db = open(&path, day(10)).unwrap();
+        add_wish(&db, "Old");
+        copy_now(&db, &path, day(10)).unwrap();
+        drop(db);
+        add_wish(&open(&path, day(11)).unwrap(), "New");
+        path
+    }
+
+    #[test]
+    fn a_failed_swap_puts_every_file_back() {
+        let dir = folder();
+        let path = dir.join("tasksteady.db");
+        fs::write(&path, b"now").unwrap();
+        fs::write(dir.join("tasksteady.db-wal"), b"latest").unwrap();
+        assert!(swap(&path, &dir.join("missing.tmp"), "before-going-back").is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"now");
+        assert_eq!(fs::read(dir.join("tasksteady.db-wal")).unwrap(), b"latest");
+        assert!(!dir.join("tasksteady-before-going-back-1.db").exists());
+    }
+
+    #[test]
+    fn a_data_file_in_use_keeps_its_side_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = folder();
+        let path = dir.join("tasksteady.db");
+        let incoming = dir.join("incoming.tmp");
+        fs::write(&path, b"now").unwrap();
+        fs::write(dir.join("tasksteady.db-wal"), b"latest").unwrap();
+        fs::write(&incoming, b"old").unwrap();
+        let held = fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+        assert!(swap(&path, &incoming, "before-going-back").is_err());
+        drop(held);
+        assert_eq!(fs::read(&path).unwrap(), b"now");
+        assert_eq!(fs::read(dir.join("tasksteady.db-wal")).unwrap(), b"latest");
+    }
+
+    #[test]
+    fn going_back_keeps_the_present_data() {
+        let dir = folder();
+        let path = two_days(&dir);
+        go_back(&path, day(10)).unwrap();
+        assert_eq!(wishes(&path), ["Old"]);
+        assert_eq!(wishes(&dir.join("tasksteady-before-going-back-1.db")), ["Old", "New"]);
+        go_back(&path, day(11)).unwrap();
+        assert!(dir.join("tasksteady-before-going-back-2.db").exists());
+    }
+
+    #[test]
+    fn a_damaged_copy_is_refused_before_anything_moves() {
+        let dir = folder();
+        let path = two_days(&dir);
+        fs::write(dir.join("backups/tasksteady-2027-02-10.db"), b"not a database").unwrap();
+        assert!(go_back(&path, day(10)).is_err());
+        assert!(go_back(&path, day(9)).is_err(), "there is no copy of that day");
+        assert_eq!(wishes(&path), ["Old", "New"]);
+        let left: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert!(left.iter().all(|n| !n.to_string_lossy().contains("restoring")), "{left:?}");
+    }
+
+    #[test]
+    fn going_back_keeps_the_answer_about_update_checks() {
+        let dir = folder();
+        let path = two_days(&dir);
+        set_answer(&dir.join("backups/tasksteady-2027-02-10.db"), "1");
+        set_answer(&dir.join("backups/tasksteady-2027-02-11.db"), "1");
+        go_back(&path, day(11)).unwrap();
+        assert_eq!(answer(&path), None, "not answered yet");
+        set_answer(&path, "0");
+        go_back(&path, day(10)).unwrap();
+        assert_eq!(answer(&path).as_deref(), Some("0"));
+    }
+
+    #[test]
+    fn repairing_a_damaged_file_asks_again_about_update_checks() {
+        let dir = folder();
+        let path = two_days(&dir);
+        let copy = dir.join("backups/tasksteady-2027-02-10.db");
+        set_answer(&copy, "1");
+        fs::write(&path, b"not a database").unwrap();
+        restore(&path, &copy).unwrap();
+        assert_eq!(wishes(&path), ["Old"]);
+        assert_eq!(answer(&path), None);
+    }
+
+    #[test]
+    fn an_older_copy_opens_and_leaves_todays_copy_alone() {
+        let dir = folder();
+        let path = two_days(&dir);
+        let copy = dir.join("backups/tasksteady-2027-02-10.db");
+        fs::remove_file(&copy).unwrap();
+        Connection::open(&copy).unwrap().execute_batch(&format!("{TABLES} {STEP_2} {STEP_3}")).unwrap();
+        drop(open(&path, day(12)).unwrap());
+        go_back(&path, day(10)).unwrap();
+        assert_eq!(version_of(&path), VERSION);
+        drop(open(&path, day(12)).unwrap());
+        assert_eq!(wishes(&dir.join("backups/tasksteady-2027-02-12.db")), ["Old", "New"]);
+    }
+
+    #[test]
+    fn copies_are_listed_newest_first() {
+        let dir = folder();
+        let path = two_days(&dir);
+        drop(open(&path, day(12)).unwrap());
+        let list = copy_list(&path);
+        assert_eq!(list.iter().map(|c| c.0).collect::<Vec<_>>(), [day(12), day(11), day(10)]);
+        assert!(list[0].1.is_some());
     }
 }
