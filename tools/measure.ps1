@@ -116,7 +116,15 @@ try {
         # Floats the first note.
         if ($tab[0] -eq 'Notes') { Send-Click 'Tasksteady' 604 123; $null = Get-AppWindow 'Tasksteady note' }
     }
-    Send-Click 'Tasksteady' 310 78
+    # "Pin on screen" sits beside the date label, whose width varies across months (e.g. "Friday, 1 May" vs "Wednesday, 28 September").
+    foreach ($x in 200, 265, 330) {
+        Send-Click 'Tasksteady' $x 78
+        foreach ($wait in 1..6) {
+            if ([Measure.Win]::Find($app.Id, 'Tasksteady list') -ne [IntPtr]::Zero) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if ([Measure.Win]::Find($app.Id, 'Tasksteady list') -ne [IntPtr]::Zero) { break }
+    }
     $null = Get-AppWindow 'Tasksteady list'
     $null = [Measure.Win]::PostMessageW((Get-AppWindow 'Tasksteady'), 0x10, [IntPtr]0, [IntPtr]0)
     Measure-App 'Timer running, list and note floating, main closed' 15 0.5
