@@ -76,6 +76,11 @@ pub fn to_front(h: HWND) {
     }
 }
 
+/// Lets a program that was just started come to the front after this one has closed.
+pub fn let_to_front(process: u32) {
+    let _ = unsafe { AllowSetForegroundWindow(process) };
+}
+
 /// The window that has the keyboard now, as a number that is safe to keep.
 pub fn foreground() -> isize {
     unsafe { GetForegroundWindow() }.0 as isize
@@ -347,6 +352,16 @@ pub fn autostart(on: bool) -> std::io::Result<()> {
     result.ok().map_err(Into::into)
 }
 
+/// True once the process has ended, or if there is none. False if it still runs after `limit`.
+pub fn wait_for_end(process: u32, limit: std::time::Duration) -> bool {
+    unsafe {
+        let Ok(process) = OpenProcess(PROCESS_SYNCHRONIZE, false, process) else { return true };
+        let ended = WaitForSingleObject(process, limit.as_millis() as u32) == WAIT_OBJECT_0;
+        let _ = CloseHandle(process);
+        ended
+    }
+}
+
 /// Opens a folder, file or web page with the program Windows uses for it.
 pub fn open(target: &std::ffi::OsStr) -> bool {
     // By its documentation, a value above 32 means success.
@@ -380,7 +395,7 @@ pub fn tell(text: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Hotkey, Keys, quit_event_name};
+    use super::{Hotkey, Keys, quit_event_name, wait_for_end};
     use std::path::Path;
 
     #[test]
@@ -413,5 +428,14 @@ mod tests {
         assert!(second.set(None));
         assert!(first.set(Some(f11)), "released keys are free");
         assert!(second.set(Some(f10)), "the keys before are free as well");
+    }
+
+    #[test]
+    fn waiting_ends_with_the_process() {
+        use std::time::Duration;
+        let mut child = std::process::Command::new("cmd").args(["/c", "exit"]).spawn().unwrap();
+        assert!(wait_for_end(child.id(), Duration::from_secs(10)));
+        child.wait().unwrap();
+        assert!(!wait_for_end(std::process::id(), Duration::from_millis(50)));
     }
 }

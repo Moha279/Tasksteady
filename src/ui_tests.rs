@@ -1,7 +1,7 @@
 //! Runs the real screens without a native window.
 
 use crate::main_window::sync;
-use crate::{Act, Bar, Data, DayPoint, EdgeWindow, Figure, Form, FormKind, LineKind, MainWindow, NoteRow, SessionRow, NoteWindow, PinnedWindow, SubjectRow, TaskRow, TimerState, TimerWindow};
+use crate::{Act, Bar, CopyRow, Data, DayPoint, EdgeWindow, Figure, Form, FormKind, LineKind, MainWindow, NoteRow, SessionRow, NoteWindow, PinnedWindow, SubjectRow, TaskRow, TimerState, TimerWindow};
 use tasksteady::notes;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Key, Platform, PointerEventButton, WindowAdapter, WindowEvent};
@@ -924,4 +924,43 @@ fn the_keys_cannot_be_changed_while_off() {
     click_all_over(&screen, 1000, 700);
     assert!(waits.borrow().is_empty());
     assert_eq!(*on.borrow(), [true]);
+}
+
+#[test]
+fn going_back_asks_first() {
+    let screen = Screen::open(7, 0);
+    let data = Data::get(&screen.main);
+    data.set_settings_part(1);
+    let copy = |day: &str| CopyRow { day: day.into(), text: day.into() };
+    data.set_copies(ModelRc::new(VecModel::from(vec![copy("2027-02-11"), copy("2027-02-10")])));
+    let days: Seen<String> = seen!(screen, on_go_back, day);
+    let click = |x, y| {
+        drag(&screen.window, &[(x, y)]);
+        screen.draw();
+    };
+    let (choose, second, go, cancel) = ((930.0, 263.0), (400.0, 197.0), (280.0, 280.0), (365.0, 280.0));
+    screen.draw();
+    click(choose.0, choose.1);
+    click(go.0, go.1);
+    assert!(days.borrow().is_empty(), "no day is chosen yet");
+    click(second.0, second.1);
+    assert!(days.borrow().is_empty(), "choosing only asks");
+    click(cancel.0, cancel.1);
+    click(go.0, go.1);
+    assert!(days.borrow().is_empty(), "cancelled");
+    click(choose.0, choose.1);
+    click(second.0, second.1);
+    click(go.0, go.1);
+    assert_eq!(*days.borrow(), ["2027-02-10"]);
+}
+
+#[test]
+fn the_data_part_opens_the_folder_and_copies_but_cannot_go_back_without_copies() {
+    let screen = Screen::open(7, 0);
+    Data::get(&screen.main).set_settings_part(1);
+    let days: Seen<String> = seen!(screen, on_go_back, day);
+    let folder: Seen<()> = seen!(screen, on_open_folder);
+    let copied: Seen<()> = seen!(screen, on_copy_now);
+    click_all_over(&screen, 900, 600);
+    assert_eq!((folder.borrow().len(), copied.borrow().len(), days.borrow().len()), (1, 1, 0));
 }
