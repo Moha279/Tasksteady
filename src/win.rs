@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::{Dwm::*, Gdi::*};
+use windows::Win32::Networking::WinHttp::*;
 use windows::Win32::System::{Diagnostics::Debug::MessageBeep, Registry::*, Threading::*};
 use windows::Win32::UI::Controls::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -350,6 +351,39 @@ pub fn autostart(on: bool) -> std::io::Result<()> {
         unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, w!("Tasksteady")) }
     };
     result.ok().map_err(Into::into)
+}
+
+/// Asks a web server for a page, encrypted, and returns where it sends the visitor instead. Does not go there.
+/// Carries no cookies and nothing about the user. Gives up after 10 seconds, so it belongs on its own thread.
+pub fn redirect_of(host: &str, path: &str) -> Result<String, String> {
+    struct Handle(*mut std::ffi::c_void);
+    impl Drop for Handle {
+        fn drop(&mut self) {
+            let _ = unsafe { WinHttpCloseHandle(self.0) };
+        }
+    }
+    let handle = |h: *mut std::ffi::c_void| {
+        if h.is_null() { Err(windows::core::Error::from(unsafe { GetLastError() })) } else { Ok(Handle(h)) }
+    };
+    let ask = || unsafe {
+        let session = handle(WinHttpOpen(w!("Tasksteady"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))?;
+        // Finding the server, connecting, sending and waiting each have their own limit.
+        WinHttpSetTimeouts(session.0, 2500, 2500, 2500, 2500)?;
+        let server = handle(WinHttpConnect(session.0, &HSTRING::from(host), 443, 0))?;
+        let request = WinHttpOpenRequest(server.0, w!("HEAD"), &HSTRING::from(path), None, None, std::ptr::null(), WINHTTP_FLAG_SECURE);
+        let request = handle(request)?;
+        let off = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
+        WinHttpSetOption(Some(request.0), WINHTTP_OPTION_DISABLE_FEATURE, Some(&off.to_ne_bytes()))?;
+        WinHttpSendRequest(request.0, None, None, 0, 0, 0)?;
+        WinHttpReceiveResponse(request.0, std::ptr::null_mut())?;
+        // Fails when there is no such line, and when it is longer than any address of a release.
+        let mut text = [0u16; 512];
+        let mut bytes = size_of_val(&text) as u32;
+        let to = Some(text.as_mut_ptr().cast());
+        WinHttpQueryHeaders(request.0, WINHTTP_QUERY_LOCATION, None, to, &mut bytes, std::ptr::null_mut())?;
+        Ok(String::from_utf16_lossy(&text[..bytes as usize / 2]))
+    };
+    ask().map_err(|e: windows::core::Error| e.to_string())
 }
 
 /// True once the process has ended, or if there is none. False if it still runs after `limit`.

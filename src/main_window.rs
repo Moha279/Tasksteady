@@ -192,6 +192,7 @@ impl App {
         })();
         self.check(result);
         self.refresh_main();
+        self.look_for_update(false);
     }
 
     /// Fills the open tab. The others are filled when they are opened.
@@ -205,6 +206,8 @@ impl App {
         let (db, today, place) = (&self.db, self.day.get(), &self.place);
         let data = Data::get(&main.window);
         data.set_tab(place.tab.get());
+        // For the dot beside Settings, which every page shows.
+        data.set_update_new(self.new_version()?.map(|v| v.to_string()).unwrap_or_default().into());
         data.set_pinned(view::pin_key(settings::pinned_list(db)?));
         let closed = settings::folded(db)?;
         let closed = |heading: &str| closed.contains(&group(place.tab.get(), heading));

@@ -1,7 +1,7 @@
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Data, Act, FormKind } from "data.slint";
-import { Keyboard, Label, Small, Panel, Nothing, HeadMark, Switch } from "parts.slint";
+import { Keyboard, Button, Label, Small, Panel, Nothing, HeadMark, Switch } from "parts.slint";
 import { Bars } from "bars.slint";
 import { RoutineLine } from "today.slint";
 import { PinnedTask } from "pinned.slint";
@@ -87,6 +87,20 @@ component Steady inherits Rectangle {
 
 export component Home inherits VerticalLayout {
     spacing: 14px;
+    if Data.update-ask: Rectangle {
+        height: 52px;
+        background: Theme.paper;
+        border-radius: 8px;
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 12px;
+            spacing: 10px;
+            cross-axis-alignment: center;
+            Text { text: "Look for new versions once a day? Tasksteady asks GitHub for the version number and sends nothing about your data."; color: Theme.ink; font-size: 13.5px; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; min-width: 40px; }
+            Button { text: "Yes"; main: true; clicked => { Act.set-update-check(true); } }
+            Button { text: "No"; clicked => { Act.set-update-check(false); } }
+        }
+    }
     HorizontalLayout {
         vertical-stretch: 1;
         spacing: 14px;
