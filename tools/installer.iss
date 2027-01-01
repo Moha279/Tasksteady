@@ -52,8 +52,9 @@ Filename: "{app}\tasksteady.exe"; Flags: nowait skipifsilent
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "{code:QuitCommand}"; Flags: runhidden; RunOnceId: "Quit"
 
 [Code]
-{ Ends only the Tasksteady in this folder. It is asked to quit first, so it saves a running session; the event is
-  named in src/win.rs. A version that does not listen, or does not answer, is stopped after that.
+{ Ends only the Tasksteady in this folder. It is asked to quit first, so it saves a running session; the event
+  name is an FNV-1a 64-bit hash of the lowercase path, matching quit_event_name in src/win.rs. A version that
+  does not listen, or does not answer, is stopped after that.
   An apostrophe in the user's name must not end the text early. }
 function QuitCommand(Param: String): String;
 var
@@ -62,8 +63,10 @@ begin
   Path := ExpandConstant('{app}\tasksteady.exe');
   StringChangeEx(Path, '''', '''''', True);
   Result := '-NoProfile -Command "$p = Get-Process tasksteady -ErrorAction Ignore | Where-Object Path -eq ''' + Path +
-    '''; if ($p) { try { $null = [Threading.EventWaitHandle]::OpenExisting(''Local\Tasksteady quit '' + ''' + Path +
-    '''.ToLowerInvariant().Replace(''\'', ''|'')).Set(); $p | Wait-Process -Timeout 10 -ErrorAction Ignore } catch {}; ' +
+    '''; if ($p) { try { $h = [bigint]::Parse(''14695981039346656037''); $m = [bigint]::Pow(2, 64); ' +
+    'foreach ($b in [Text.Encoding]::UTF8.GetBytes(''' + Path + '''.ToLowerInvariant())) { $h = (($h -bxor $b) * 1099511628211) % $m }; ' +
+    '$null = [Threading.EventWaitHandle]::OpenExisting(''Local\Tasksteady quit '' + ([uint64]$h).ToString(''x16'')).Set(); ' +
+    '$p | Wait-Process -Timeout 10 -ErrorAction Ignore } catch {}; ' +
     '$p | Where-Object { -not $_.HasExited } | Stop-Process -Force -PassThru | Wait-Process -Timeout 10 }"';
 end;
 
@@ -72,6 +75,9 @@ var
   Code: Integer;
 begin
   { Named in full: a powershell.exe lying beside the downloaded installer must not run instead. }
-  Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), QuitCommand(''), '', SW_HIDE, ewWaitUntilTerminated, Code);
+  if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), QuitCommand(''), '', SW_HIDE, ewWaitUntilTerminated, Code) then
+    Log('QuitCommand could not start PowerShell (code ' + IntToStr(Code) + ')')
+  else if Code <> 0 then
+    Log('QuitCommand exited with code ' + IntToStr(Code));
   Result := '';
 end;

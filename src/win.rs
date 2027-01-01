@@ -231,6 +231,7 @@ pub fn claim_single_instance(name: &str, on_second: impl Fn() + Send + 'static) 
             // The user started this program, so it may let the first one come to the front.
             let _ = AllowSetForegroundWindow(ASFW_ANY);
             let _ = SetEvent(event);
+            let _ = CloseHandle(event);
             return false;
         }
         let event = event.0 as isize;
@@ -243,12 +244,17 @@ pub fn claim_single_instance(name: &str, on_second: impl Fn() + Send + 'static) 
     }
 }
 
+/// Event name for `exe`, hashed with FNV-1a 64-bit so long paths stay under Windows object name limits.
+pub fn quit_event_name(exe: &std::path::Path) -> String {
+    let hash = tasksteady::db::fnv1a64(&exe.to_string_lossy().to_lowercase());
+    format!("Local\\Tasksteady quit {hash:016x}")
+}
+
 /// Calls `on_quit` when the installer asks this copy to close before it replaces the file. It finds the copy
 /// by the path of the program, see tools/installer.iss.
 pub fn on_quit_request(on_quit: impl Fn() + Send + 'static) {
     let Ok(exe) = std::env::current_exe() else { return };
-    let name = exe.display().to_string().to_lowercase().replace('\\', "|");
-    let name = HSTRING::from(format!("Local\\Tasksteady quit {name}"));
+    let name = HSTRING::from(quit_event_name(&exe));
     unsafe {
         let Ok(event) = CreateEventW(None, false, false, &name) else { return };
         let event = event.0 as isize;
@@ -300,4 +306,29 @@ pub fn ask(text: &str) -> bool {
 
 pub fn tell(text: &str) {
     unsafe { MessageBoxW(None, &HSTRING::from(text), w!("Tasksteady"), MB_ICONWARNING | MB_SETFOREGROUND) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::quit_event_name;
+    use std::path::Path;
+
+    #[test]
+    fn quit_event_name_matches_installer_hash() {
+        let exe = Path::new(r"C:\Users\Demo\AppData\Local\Programs\Tasksteady\tasksteady.exe");
+        assert_eq!(quit_event_name(exe), "Local\\Tasksteady quit 396cf0f67bd5495c");
+    }
+
+    #[test]
+    fn quit_event_name_ignores_case() {
+        let lower = Path::new(r"c:\users\demo\appdata\local\programs\tasksteady\tasksteady.exe");
+        let upper = Path::new(r"C:\USERS\DEMO\APPDATA\LOCAL\PROGRAMS\TASKSTEADY\TASKSTEADY.EXE");
+        assert_eq!(quit_event_name(lower), quit_event_name(upper));
+    }
+
+    #[test]
+    fn quit_event_name_is_short_for_deep_paths() {
+        let deep = format!(r"C:\{}\tasksteady.exe", "a".repeat(300));
+        assert!(quit_event_name(Path::new(&deep)).len() < 45);
+    }
 }
