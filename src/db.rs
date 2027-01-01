@@ -1,11 +1,12 @@
 use rusqlite::{Connection, ErrorCode, Result};
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 pub type Day = chrono::NaiveDate;
 
 const COPIES: usize = 7;
-const VERSION: i64 = 3;
+const VERSION: i64 = 4;
 
 // AUTOINCREMENT: settings and the running timer remember lists and routines by id, so ids are not used twice.
 const TABLES: &str = "
@@ -35,6 +36,14 @@ const STEP_3: &str = "
 ALTER TABLE session ADD COLUMN note TEXT NOT NULL DEFAULT '';
 PRAGMA user_version = 3;";
 
+/// Deleting a book keeps its past pages in the totals.
+const STEP_4: &str = "
+CREATE TABLE book_day_new(id INTEGER PRIMARY KEY, book_id INTEGER REFERENCES book ON DELETE SET NULL, day TEXT NOT NULL, pages INTEGER NOT NULL, UNIQUE(book_id, day));
+INSERT INTO book_day_new(book_id, day, pages) SELECT book_id, day, pages FROM book_day;
+DROP TABLE book_day;
+ALTER TABLE book_day_new RENAME TO book_day;
+PRAGMA user_version = 4;";
+
 pub struct Db {
     pub conn: Connection,
     /// Why the start could not make its copy, to be told once.
@@ -52,20 +61,46 @@ pub(crate) fn refused(why: &str) -> rusqlite::Error {
     rusqlite::Error::ToSqlConversionFailure(why.into())
 }
 
-pub fn default_path() -> PathBuf {
-    if let Some(path) = std::env::var_os("TASKSTEADY_DB") {
-        return path.into();
+pub fn default_path() -> Option<PathBuf> {
+    resolve_path(std::env::var_os("TASKSTEADY_DB"), std::env::var_os("APPDATA"))
+}
+
+fn resolve_path(override_path: Option<OsString>, appdata: Option<OsString>) -> Option<PathBuf> {
+    if let Some(path) = override_path.filter(|p| !p.is_empty()) {
+        return Some(path.into());
     }
-    PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Tasksteady").join("tasksteady.db")
+    appdata.filter(|p| !p.is_empty()).map(|dir| PathBuf::from(dir).join("Tasksteady").join("tasksteady.db"))
+}
+
+fn is_damage(e: &rusqlite::Error, has_copies: bool) -> bool {
+    let code = match e {
+        rusqlite::Error::SqliteFailure(err, _) | rusqlite::Error::SqlInputError { error: err, .. } => Some(err.code),
+        _ => None,
+    };
+    match code {
+        Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt) => true,
+        Some(
+            ErrorCode::Unknown
+            | ErrorCode::SystemIoFailure
+            | ErrorCode::SchemaChanged
+            | ErrorCode::ConstraintViolation
+            | ErrorCode::TypeMismatch
+            | ErrorCode::InternalMalfunction,
+        ) => has_copies,
+        _ => false,
+    }
 }
 
 pub fn open(path: &Path, today: Day) -> Result<Db, OpenError> {
     let folder = path.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(folder).map_err(OpenError::Io)?;
     let damaged = |detail: String| OpenError::Unreadable { newest_copy: newest_copy(path, today), detail };
-    let failed = |e: rusqlite::Error| match e.sqlite_error_code() {
-        Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt) => damaged(e.to_string()),
-        _ => OpenError::Io(std::io::Error::other(e)),
+    let failed = |e: rusqlite::Error| {
+        if is_damage(&e, !copies(path).is_empty()) {
+            damaged(e.to_string())
+        } else {
+            OpenError::Io(std::io::Error::other(e))
+        }
     };
 
     // SQLite would silently start a new, empty database here, and in a week the good copies would be gone.
@@ -96,6 +131,11 @@ pub fn newest_copy(path: &Path, today: Day) -> Option<PathBuf> {
     past.map(|i| all.swap_remove(i)).or_else(|| all.pop())
 }
 
+/// FNV-1a 64-bit hash: the same in every build, so copies of the app and the installer agree on object names.
+pub fn fnv1a64(text: &str) -> u64 {
+    text.bytes().fold(0xcbf29ce484222325_u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3))
+}
+
 /// One name for one data file, however its path was written. Short, because Windows limits names.
 pub fn instance_name(path: &Path) -> String {
     let full = std::path::absolute(path).unwrap_or_else(|_| path.into());
@@ -103,8 +143,7 @@ pub fn instance_name(path: &Path) -> String {
         (Some(folder), Some(name)) => folder.join(name),
         _ => full,
     };
-    // FNV-1a: the same in every build, so an old and a new copy of the app still find each other.
-    let hash = full.to_string_lossy().to_lowercase().bytes().fold(0xcbf29ce484222325_u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
+    let hash = fnv1a64(&full.to_string_lossy().to_lowercase());
     format!("Tasksteady {hash:016x}")
 }
 
@@ -116,9 +155,10 @@ fn prepare(conn: Connection) -> Result<Db> {
     conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;")?;
     let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     match version {
-        0 => conn.execute_batch(&format!("BEGIN; {TABLES} {STEP_2} {STEP_3} COMMIT;"))?,
-        1 => conn.execute_batch(&format!("BEGIN; {STEP_2} {STEP_3} COMMIT;"))?,
-        2 => conn.execute_batch(&format!("BEGIN; {STEP_3} COMMIT;"))?,
+        0 => conn.execute_batch(&format!("BEGIN; {TABLES} {STEP_2} {STEP_3} {STEP_4} COMMIT;"))?,
+        1 => conn.execute_batch(&format!("BEGIN; {STEP_2} {STEP_3} {STEP_4} COMMIT;"))?,
+        2 => conn.execute_batch(&format!("BEGIN; {STEP_3} {STEP_4} COMMIT;"))?,
+        3 => conn.execute_batch(&format!("BEGIN; {STEP_4} COMMIT;"))?,
         VERSION => {}
         _ => return Err(refused("It was made by a newer version of Tasksteady.")),
     }
@@ -146,7 +186,7 @@ fn copy_now(conn: &Connection, path: &Path, today: Day) -> std::io::Result<()> {
     let backups = folder.join("backups");
     let copy = copy_path(path, today);
     fs::create_dir_all(&backups)?;
-    let unfinished = backups.join("unfinished.tmp");
+    let unfinished = backups.join(format!("{}-{}.tmp", name_of(path), std::process::id()));
     if unfinished.exists() {
         fs::remove_file(&unfinished)?;
     }
@@ -242,7 +282,7 @@ mod tests {
         let db = open(&path, day(11)).unwrap();
         let version: i64 = db.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
         let wish: String = db.conn.query_row("SELECT title FROM wish", [], |r| r.get(0)).unwrap();
-        assert_eq!((version, wish.as_str()), (3, "See the northern lights"));
+        assert_eq!((version, wish.as_str()), (4, "See the northern lights"));
     }
 
     #[test]
@@ -291,6 +331,84 @@ mod tests {
             let session: (i64, String) = row("SELECT seconds, note FROM session");
             let note: (i64, String) = row("SELECT changed, text FROM note");
             assert_eq!((session, note), ((600, String::new()), (9, "Room B 14".into())));
+        }
+    }
+
+    #[test]
+    fn version_3_keeps_book_days_on_upgrade_and_delete() {
+        let path = folder().join("tasksteady.db");
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(&format!("{TABLES} {STEP_2} {STEP_3}")).unwrap();
+        old.execute_batch(
+            "INSERT INTO book(id, title, total, page) VALUES(1, 'Walden', 300, 12);
+             INSERT INTO book(id, title, total, page) VALUES(2, 'Emma', 400, 8);
+             INSERT INTO book_day(book_id, day, pages) VALUES(1, '2027-02-10', 12);
+             INSERT INTO book_day(book_id, day, pages) VALUES(2, '2027-02-10', 8);",
+        )
+        .unwrap();
+        drop(old);
+        let book_days = |db: &Db| -> Vec<(Option<i64>, String, i64)> {
+            db.conn
+                .prepare("SELECT book_id, day, pages FROM book_day ORDER BY id")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .unwrap()
+                .collect::<Result<_>>()
+                .unwrap()
+        };
+        for _ in 0..2 {
+            let db = open(&path, day(11)).unwrap();
+            let version: i64 = db.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+            assert_eq!(version, 4);
+            assert_eq!(book_days(&db), [(Some(1), "2027-02-10".into(), 12), (Some(2), "2027-02-10".into(), 8)]);
+        }
+        let db = open(&path, day(11)).unwrap();
+        db.conn.execute_batch("DELETE FROM book;").unwrap();
+        assert_eq!(book_days(&db), [(None, "2027-02-10".into(), 12), (None, "2027-02-10".into(), 8)]);
+    }
+
+    #[test]
+    fn transient_sqlite_errors_stay_io_even_with_copies() {
+        use rusqlite::{Error, ffi};
+        let failure = |code| Error::SqliteFailure(ffi::Error::new(code), None);
+        for code in [
+            ffi::SQLITE_BUSY,
+            ffi::SQLITE_LOCKED,
+            ffi::SQLITE_FULL,
+            ffi::SQLITE_READONLY,
+            ffi::SQLITE_PERM,
+            ffi::SQLITE_CANTOPEN,
+        ] {
+            assert!(!is_damage(&failure(code), true), "code {code} must stay Io");
+        }
+        assert!(!is_damage(&refused("newer"), true));
+        for code in [ffi::SQLITE_NOTADB, ffi::SQLITE_CORRUPT] {
+            assert!(is_damage(&failure(code), false));
+            assert!(is_damage(&failure(code), true));
+        }
+        let sql_input = Error::SqlInputError {
+            error: ffi::Error::new(ffi::SQLITE_ERROR),
+            msg: "no such table".into(),
+            sql: "SELECT 1".into(),
+            offset: 0,
+        };
+        for err in [failure(ffi::SQLITE_ERROR), sql_input, failure(ffi::SQLITE_IOERR)] {
+            assert!(!is_damage(&err, false));
+            assert!(is_damage(&err, true));
+        }
+    }
+
+    #[test]
+    fn broken_schema_with_copy_is_reported_as_unreadable() {
+        let dir = folder();
+        let path = dir.join("tasksteady.db");
+        drop(open(&path, day(10)).unwrap());
+        Connection::open(&path).unwrap().execute_batch("DROP TABLE session;").unwrap();
+        match open(&path, day(11)) {
+            Err(OpenError::Unreadable { newest_copy, .. }) => {
+                assert_eq!(newest_copy, Some(dir.join("backups/tasksteady-2027-02-10.db")));
+            }
+            _ => panic!("a broken schema with a backup must be reported as unreadable"),
         }
     }
 
@@ -361,6 +479,30 @@ mod tests {
         assert_eq!(copies(&dir), ["tasksteady-2027-02-10.db", "try-2027-02-10.db"]);
     }
 
+    #[test]
+    fn copy_now_uses_per_file_temp_and_leaves_no_tmp() {
+        let dir = folder();
+        let backups = dir.join("backups");
+        fs::create_dir_all(&backups).unwrap();
+        fs::write(backups.join(format!("alpha-{}.tmp", std::process::id())), b"stale").unwrap();
+        drop(open(&dir.join("alpha.db"), day(10)).unwrap());
+        drop(open(&dir.join("beta.db"), day(10)).unwrap());
+        assert_eq!(copies(&dir), ["alpha-2027-02-10.db", "beta-2027-02-10.db"]);
+    }
+
+    #[test]
+    fn resolve_path_handles_override_and_appdata() {
+        let s = |v: &str| Some(OsString::from(v));
+        assert_eq!(resolve_path(s("custom.db"), s("appdata")), Some(PathBuf::from("custom.db")));
+        assert_eq!(
+            resolve_path(s(""), s("appdata")),
+            Some(PathBuf::from("appdata").join("Tasksteady").join("tasksteady.db"))
+        );
+        assert_eq!(resolve_path(None, s("")), None);
+        assert_eq!(resolve_path(None, None), None);
+        assert_eq!(resolve_path(s(""), s("")), None);
+    }
+
     fn version_of(file: &Path) -> i64 {
         Connection::open(file).unwrap().query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap()
     }
@@ -375,7 +517,7 @@ mod tests {
         fs::write(dir.join("backups/tasksteady-2027-02-11.db"), b"older").unwrap();
         drop(open(&path, day(11)).unwrap());
         assert_eq!(version_of(&dir.join("backups/tasksteady-2027-02-11.db")), 2);
-        assert_eq!(version_of(&path), 3);
+        assert_eq!(version_of(&path), 4);
     }
 
     #[test]

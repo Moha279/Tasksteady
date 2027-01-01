@@ -109,7 +109,7 @@ fn move_to(db: &Db, id: i64, page: u32, today: Day) -> Result<bool> {
     let change = page as i64 - before as i64;
     db.conn.execute(
         "INSERT INTO book_day(book_id, day, pages) VALUES(?1, ?2, MAX(0, ?3))
-         ON CONFLICT DO UPDATE SET pages = MAX(0, pages + ?3)",
+         ON CONFLICT(book_id, day) DO UPDATE SET pages = MAX(0, pages + ?3)",
         params![id, today, change],
     )?;
     routines::sync_pages(db, today)?;
@@ -309,6 +309,18 @@ mod tests {
         assert!(books(&db, false).unwrap().is_empty());
         assert!(due_on(&db, feb(12)).unwrap().is_empty() && due_on(&db, feb(13)).unwrap().is_empty());
         assert_eq!(week(&db, feb(13)).unwrap()[0].marks[3], Mark::Kept, "past days stay");
+    }
+
+    #[test]
+    fn deleting_books_keeps_their_pages_in_totals() {
+        let db = open_memory();
+        let first = add_book(&db, &book("Walden", 604, 100, Some(5)), feb(11)).unwrap();
+        let second = add_book(&db, &book("Emma", 431, 20, None), feb(11)).unwrap();
+        log_pages(&db, first, 12, feb(11)).unwrap();
+        log_pages(&db, second, 8, feb(11)).unwrap();
+        delete_book(&db, first, feb(11)).unwrap();
+        delete_book(&db, second, feb(11)).unwrap();
+        assert_eq!(crate::score::totals(&db, 2027).unwrap().pages, 20);
     }
 
     #[test]

@@ -22,21 +22,25 @@ slint::include_modules!();
 const QUIET: &str = "--quiet";
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let Some(path) = db::default_path() else {
+        win::tell("Tasksteady could not find the AppData folder. Set APPDATA or TASKSTEADY_DB and try again.");
+        return Ok(());
+    };
     // Named after the data file, so a development run does not wake the user's own Tasksteady.
-    let name = db::instance_name(&db::default_path());
+    let name = db::instance_name(&path);
     if !win::claim_single_instance(&name, || app::App::from_thread(|app| app.open_main())) {
         return Ok(());
     }
     win::on_quit_request(|| app::App::from_thread(|_| {
         let _ = slint::quit_event_loop();
     }));
-    let Some(db) = open_database() else { return Ok(()) };
+    let Some(db) = open_database(&path) else { return Ok(()) };
     // Floating windows must not take the keyboard from another app. The others ask for it themselves.
     slint::BackendSelector::new()
         .backend_name("winit".into())
         .with_winit_window_attributes_hook(|w| w.with_active(false))
         .select()?;
-    let app = match app::App::start(db) {
+    let app = match app::App::start(db, path) {
         Ok(app) => app,
         Err(e) => {
             win::tell(&format!("Tasksteady could not start: {e}"));
@@ -52,10 +56,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Opens the data. If it cannot be read, nothing changes until the user decides.
-fn open_database() -> Option<Db> {
-    let path = db::default_path();
+fn open_database(path: &std::path::Path) -> Option<Db> {
     loop {
-        match db::open(&path, app::today()) {
+        match db::open(path, app::today()) {
             Ok(db) => return Some(db),
             Err(OpenError::Unreadable { newest_copy: Some(copy), detail }) => {
                 let question = format!(
@@ -66,7 +69,7 @@ fn open_database() -> Option<Db> {
                 if !win::ask(&question) {
                     return None;
                 }
-                if let Err(e) = db::restore(&path, &copy) {
+                if let Err(e) = db::restore(path, &copy) {
                     win::tell(&format!("The copy could not be put back: {e}"));
                     return None;
                 }
@@ -77,7 +80,7 @@ fn open_database() -> Option<Db> {
             }
             Err(OpenError::Io(e)) => {
                 // A lock or a full disk is not damage, so nothing is replaced. The user learns where the copy is.
-                let copy = db::newest_copy(&path, app::today())
+                let copy = db::newest_copy(path, app::today())
                     .map_or_else(String::new, |copy| format!("\n\nYour newest copy is:\n{}", copy.display()));
                 win::tell(&format!("{} cannot be opened: {e}{copy}", path.display()));
                 return None;

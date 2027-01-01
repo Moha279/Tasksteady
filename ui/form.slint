@@ -55,25 +55,33 @@ export component FormDialog inherits Rectangle {
 
                 if Form.kind == FormKind.task: Question {
                     text: "Priority";
-                    Options { options: [Data.priorities[0], Data.priorities[1]]; picked <=> Form.priority; }
-                    HorizontalLayout {
+                    for top in [0, 2]: HorizontalLayout {
                         spacing: 6px;
                         alignment: start;
-                        for i in [2, 3]: Press {
-                            label: Data.priorities[i];
+                        for side in [0, 1]: Press {
+                            label: Data.priorities[top + side];
                             accessible-role: radio-button;
                             accessible-checkable: true;
-                            accessible-checked: Form.priority == i;
+                            accessible-checked: Form.priority == top + side;
                             height: 32px;
                             border-width: 1px;
                             ring: Theme.ink;
-                            border-color: Form.priority == i ? Theme.kept : Theme.edge;
-                            background: Form.priority == i ? Theme.kept : self.hover ? Theme.tint : Theme.paper;
-                            clicked => { Form.priority = i; }
+                            border-color: Form.priority == top + side ? Theme.kept : Theme.edge;
+                            background: Form.priority == top + side ? Theme.kept : self.hover ? Theme.tint : Theme.paper;
+                            clicked => { Form.priority = top + side; }
                             HorizontalLayout {
-                                padding-left: 12px;
+                                padding-left: 10px;
                                 padding-right: 12px;
-                                Label { text: Data.priorities[i]; font-size: 13.5px; color: Form.priority == i ? white : Theme.ink; overflow: clip; }
+                                spacing: 6px;
+                                alignment: start;
+                                cross-axis-alignment: center;
+                                Rectangle {
+                                    width: 8px;
+                                    height: 8px;
+                                    border-radius: 4px;
+                                    background: Form.priority == top + side ? white : Theme.quadrant[top + side + 1];
+                                }
+                                Label { text: Data.priorities[top + side]; font-size: 13.5px; color: Form.priority == top + side ? white : Theme.ink; overflow: clip; }
                             }
                         }
                     }

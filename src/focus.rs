@@ -389,11 +389,13 @@ pub fn assign(db: &Db, row: i64, t: &Target) -> Result<()> {
 /// Inserts the session, or updates the row it was saved in before.
 pub fn save(db: &Db, s: &Session, day: Day) -> Result<i64> {
     if let Some(row) = s.row {
-        db.conn.execute(
+        let updated = db.conn.execute(
             "UPDATE session SET ended = ?2, seconds = ?3 WHERE id = ?1",
             params![row, s.ended, s.seconds],
         )?;
-        return Ok(row);
+        if updated > 0 {
+            return Ok(row);
+        }
     }
     let (task, routine) = ids(&s.target);
     // The lookups give NULL when the task, routine or list was removed while the timer ran.
@@ -407,6 +409,8 @@ pub fn save(db: &Db, s: &Session, day: Day) -> Result<i64> {
 }
 
 pub fn set_note(db: &Db, row: i64, note: &str) -> Result<()> {
+    // Pasted text brings Windows line ends.
+    let note = note.replace('\r', "");
     db.conn.execute("UPDATE session SET note = ?2 WHERE id = ?1", params![row, note])?;
     Ok(())
 }
@@ -781,5 +785,32 @@ mod tests {
         assert!(delete(&db, row).unwrap().is_none(), "it is gone already");
         let back = save(&db, &gone, from).unwrap();
         assert_eq!(sessions_on(&db, day).unwrap(), [Session { row: Some(back), ..gone }]);
+    }
+
+    #[test]
+    fn save_with_missing_row_inserts_new_row() {
+        let db = db::open_memory();
+        let day = db::Day::from_ymd_opt(2027, 2, 11).unwrap();
+        let s = Session { row: None, target: free(), started: 100, ended: 160, seconds: 60, note: "kept".into() };
+        let first = save(&db, &s, day).unwrap();
+        let other = save(&db, &s, day).unwrap();
+        delete(&db, first).unwrap();
+        let updated = Session { row: Some(first), ended: 220, seconds: 120, ..s };
+        let reinserted = save(&db, &updated, day).unwrap();
+        assert_ne!(reinserted, first);
+        assert!(reinserted > other);
+        let all = sessions_on(&db, day).unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[1], Session { row: Some(reinserted), ..updated });
+    }
+
+    #[test]
+    fn set_note_strips_carriage_returns() {
+        let db = db::open_memory();
+        let day = db::Day::from_ymd_opt(2027, 2, 11).unwrap();
+        let s = Session { row: None, target: free(), started: 100, ended: 160, seconds: 60, note: String::new() };
+        let row = save(&db, &s, day).unwrap();
+        set_note(&db, row, "line 1\r\nline 2\rline 3\nline 4").unwrap();
+        assert_eq!(sessions_on(&db, day).unwrap()[0].note, "line 1\nline 2line 3\nline 4");
     }
 }

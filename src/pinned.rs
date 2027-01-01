@@ -1,6 +1,6 @@
 //! The one list that floats above other apps.
 
-use crate::app::App;
+use crate::app::{App, on};
 use crate::floating::Floater;
 use crate::main_window::sync;
 use crate::{FormKind, LineKind, PinRow, PinnedWindow, view};
@@ -88,32 +88,26 @@ impl App {
         window.set_lists(names.clone().into());
         window.set_rows(rows.clone().into());
 
-        macro_rules! on {
-            ($event:ident, |$app:ident $(, $arg:ident)*| $body:expr) => {
-                let weak = Rc::downgrade(self);
-                window.$event(move |$($arg),*| if let Some($app) = weak.upgrade() { $body });
-            };
-        }
-        on!(on_unpin, |app| app.pin(None));
-        on!(on_to_edge, |app| app.later(|app| {
+        on!(self, window, on_unpin, |app| app.pin(None));
+        on!(self, window, on_to_edge, |app| app.later(|app| {
             if let Some(p) = &*app.pinned.borrow() {
                 app.check(p.float.put_away());
             }
         }));
-        on!(on_pick, |app, i| {
+        on!(self, window, on_pick, |app, i| {
             let list = app.pinned.borrow().as_ref().and_then(|p| p.choices.borrow().get(i as usize).copied());
             app.pin(list);
         });
-        on!(on_fade, |app, value, last| {
+        on!(self, window, on_fade, |app, value, last| {
             if let Some(p) = &*app.pinned.borrow() {
                 p.window.set_transparency(p.float.fade(value, last));
             }
         });
-        on!(on_finish_task, |app, id| app.finish_task(id as i64, true));
-        on!(on_focus_task, |app, id| app.focus_task(id as i64));
-        on!(on_tick_routine, |app, id, on| app.change(routines::set_tick(&app.db, id as i64, app.day.get(), on)));
-        on!(on_focus_routine, |app, id| app.focus_routine(id as i64));
-        on!(on_log_pages, |app, book| {
+        on!(self, window, on_finish_task, |app, id| app.finish_task(id as i64, true));
+        on!(self, window, on_focus_task, |app, id| app.focus_task(id as i64));
+        on!(self, window, on_tick_routine, |app, id, on| app.change(routines::set_tick(&app.db, id as i64, app.day.get(), on)));
+        on!(self, window, on_focus_routine, |app, id| app.focus_routine(id as i64));
+        on!(self, window, on_log_pages, |app, book| {
             app.open_main();
             app.open_form(FormKind::LogPages, 0, book);
         });

@@ -1,6 +1,6 @@
 //! Notes, and the one note that floats above other apps.
 
-use crate::app::{App, Gone, local, now_ms};
+use crate::app::{App, Gone, local, now_ms, on};
 use crate::floating::Floater;
 use crate::main_window::{Main, NOTES, sync};
 use crate::{Data, LineKind, NoteWindow, view};
@@ -144,21 +144,15 @@ impl App {
         let state = settings::load_floating(&self.db, "note")?;
         window.set_transparency(state.transparency as i32);
         let float = Floater::new(Rc::downgrade(self), &window, "note", state, LineKind::Note, App::open_note);
-        macro_rules! on {
-            ($event:ident, |$app:ident $(, $arg:ident)*| $body:expr) => {
-                let weak = Rc::downgrade(self);
-                window.$event(move |$($arg),*| weak.upgrade().map(|$app| $body).unwrap_or_default());
-            };
-        }
-        on!(on_typed, |app, title, text, cursor| app.note_typed(id, &title, &text, cursor));
-        on!(on_joined, |app, title, text| app.note_joined(id, &title, &text));
-        on!(on_unfloat, |app| app.float_note(0));
-        on!(on_to_edge, |app| app.later(|app| {
+        on!(self, window, on_typed, |app, title, text, cursor| app.note_typed(id, &title, &text, cursor));
+        on!(self, window, on_joined, |app, title, text| app.note_joined(id, &title, &text));
+        on!(self, window, on_unfloat, |app| app.float_note(0));
+        on!(self, window, on_to_edge, |app| app.later(|app| {
             if let Some(f) = &*app.note.borrow() {
                 app.check(f.float.put_away());
             }
         }));
-        on!(on_fade, |app, value, last| {
+        on!(self, window, on_fade, |app, value, last| {
             if let Some(f) = &*app.note.borrow() {
                 f.window.set_transparency(f.float.fade(value, last));
             }

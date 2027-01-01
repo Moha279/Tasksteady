@@ -55,7 +55,7 @@ export component Tasks inherits HorizontalLayout {
     Panel {
         heading: Data.list-title;
         horizontal-stretch: 1;
-        note: Data.list == -3 ? "Deleted for good after 30 days" : "";
+        note: Data.list == -3 ? "Deleted for good after 30 days" : Data.list == -2 && Data.tasks.length >= 500 ? "Showing the newest 500" : "";
         link: !root.open ? "" : Data.pinned == Data.list ? "Unpin" : "Pin on screen";
         link-clicked => { Act.pin(Data.list); }
         add: root.own ? "Edit or delete" : "";

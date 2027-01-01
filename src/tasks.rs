@@ -3,6 +3,7 @@ use chrono::Days;
 use rusqlite::{OptionalExtension, Params, Result, Row, params};
 
 pub const MAX_STARS: usize = 3;
+pub const DONE_LIMIT: usize = 500;
 const TRASH_DAYS: u64 = 30;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -152,7 +153,8 @@ pub fn in_list(db: &Db, l: &ListRef, today: Day) -> Result<Vec<Task>> {
             select(db, "due <= ?1 AND done_day IS NULL AND deleted_day IS NULL", ORDER, [today + Days::new(6)])
         }
         ListRef::Done => {
-            select(db, "done_day IS NOT NULL AND deleted_day IS NULL", " ORDER BY done_day DESC, id DESC", [])
+            // shortcut: cap at 500 done rows to keep memory within the 25 MB budget; paginate or raise if older history is needed.
+            select(db, "done_day IS NOT NULL AND deleted_day IS NULL", &format!(" ORDER BY done_day DESC, id DESC LIMIT {DONE_LIMIT}"), [])
         }
         ListRef::Trash => select(db, "deleted_day IS NOT NULL", " ORDER BY deleted_day DESC, id DESC", []),
     }
@@ -374,5 +376,25 @@ mod tests {
             add(&format!("{n}"), 2);
         }
         assert_eq!(to_focus(&db).unwrap().len(), 40);
+    }
+
+    #[test]
+    fn done_list_is_capped_at_500_newest_first() {
+        let db = open_memory();
+        let today = day(2, 11);
+        let earlier = day(2, 10);
+        let mut ids = Vec::new();
+        for n in 0..505 {
+            let id = add(&db, &input(&format!("task {n}"), 1)).unwrap();
+            let done_on = if (1..=5).contains(&n) { earlier } else { today };
+            set_done(&db, id, Some(done_on)).unwrap();
+            ids.push(id);
+        }
+        let done = in_list(&db, &ListRef::Done, today).unwrap();
+        assert_eq!(done.len(), DONE_LIMIT);
+        let got: Vec<i64> = done.iter().map(|t| t.id).collect();
+        let mut expected: Vec<i64> = ids[6..].iter().copied().rev().collect();
+        expected.push(ids[0]);
+        assert_eq!(got, expected);
     }
 }

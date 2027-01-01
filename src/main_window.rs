@@ -1,7 +1,7 @@
 //! The main window: filling the pages, and everything a click there does.
 //! Home, Focus and Notes have their own files for what goes beyond that.
 
-use crate::app::{App, Gone, when_created};
+use crate::app::{App, Gone, on, when_created};
 use crate::{Act, Data, Date, Form, FormKind, MainWindow, view, win};
 use crate::{BookRow, CheckRow, GoalRow, ListRow, NoteRow, PinRow, QuarterRow, RoutineRow, SessionRow, SubjectRow, TaskRow, WeekLine};
 use chrono::{Datelike, Days};
@@ -123,6 +123,16 @@ fn number(text: &str) -> Option<u32> {
 
 fn position(ids: &[Option<i64>], id: Option<i64>) -> i32 {
     ids.iter().position(|i| *i == id).unwrap_or(0) as i32
+}
+
+fn check_book_pages(id: i64, page: u32, total: u32) -> Option<&'static str> {
+    if id == 0 && page >= total {
+        Some("Your page must be lower than the total.")
+    } else if page > total {
+        Some("Your page must not be above the total.")
+    } else {
+        None
+    }
 }
 
 impl App {
@@ -314,113 +324,104 @@ impl App {
 
     fn connect_main(self: &Rc<Self>, window: &MainWindow) {
         let act = Act::get(window);
-        macro_rules! on {
-            ($target:ident.$event:ident, |$app:ident $(, $arg:ident)*| $body:expr) => {
-                let weak = Rc::downgrade(self);
-                $target.$event(move |$($arg),*| if let Some($app) = weak.upgrade() { $body });
-            };
-        }
-        on!(act.on_tab, |app, tab| {
+        on!(self, act, on_tab, |app, tab| {
             app.place.tab.set(tab);
             app.check_day();
             app.refresh_main();
         });
-        on!(act.on_pin, |app, key| app.toggle_pin(key));
-        on!(act.on_open_list, |app, key| {
+        on!(self, act, on_pin, |app, key| app.toggle_pin(key));
+        on!(self, act, on_open_list, |app, key| {
             app.place.list.set(key);
             app.refresh_main();
         });
-        on!(act.on_fold, |app, heading| {
+        on!(self, act, on_fold, |app, heading| {
             app.check(settings::toggle_fold(&app.db, &group(app.place.tab.get(), &heading)));
             app.refresh_main();
         });
-        on!(act.on_add_line, |app, text| app.add_line(&text));
-        on!(act.on_finish_task, |app, id, done| app.finish_task(id as i64, done));
-        on!(act.on_star, |app, id, star| app.star(id as i64, star));
-        on!(act.on_focus_task, |app, id| app.focus_task(id as i64));
-        on!(act.on_restore, |app, id| app.change(tasks::restore(&app.db, id as i64)));
+        on!(self, act, on_add_line, |app, text| app.add_line(&text));
+        on!(self, act, on_finish_task, |app, id, done| app.finish_task(id as i64, done));
+        on!(self, act, on_star, |app, id, star| app.star(id as i64, star));
+        on!(self, act, on_focus_task, |app, id| app.focus_task(id as i64));
+        on!(self, act, on_restore, |app, id| app.change(tasks::restore(&app.db, id as i64)));
         act.on_carry(|id| {
             let mut data = DataTransfer::default();
             data.set_user_data(Rc::new(id as i64));
             data
         });
-        on!(act.on_drop_task, |app, data, quadrant| {
+        on!(self, act, on_drop_task, |app, data, quadrant| {
             if let Some(id) = data.user_data().and_then(|id| id.downcast_ref::<i64>().copied()) {
                 app.change(tasks::set_quadrant(&app.db, id, quadrant as u8));
             }
         });
-        on!(act.on_show_month, |app, on| {
+        on!(self, act, on_show_month, |app, on| {
             app.place.month.set(on);
             app.refresh_main();
         });
-        on!(act.on_play_pause, |app| app.play_pause());
-        on!(act.on_stop, |app| app.stop_focus());
-        on!(act.on_reset, |app| app.reset_focus());
-        on!(act.on_delete_session, |app, session| app.delete_session(session as i64));
+        on!(self, act, on_play_pause, |app| app.play_pause());
+        on!(self, act, on_stop, |app| app.stop_focus());
+        on!(self, act, on_reset, |app| app.reset_focus());
+        on!(self, act, on_delete_session, |app, session| app.delete_session(session as i64));
         // The row on screen has the text already.
-        on!(act.on_session_note, |app, session, text| {
+        on!(self, act, on_session_note, |app, session, text| {
             app.check(focus::set_note(&app.db, session as i64, &text));
         });
-        on!(act.on_take_break, |app| app.take_break());
-        on!(act.on_set_stopwatch, |app, on| app.set_stopwatch(on));
-        on!(act.on_set_length, |app, text| app.type_length(&text));
-        on!(act.on_set_rest, |app, text| app.type_rest(&text));
-        on!(act.on_set_rest_auto, |app, auto| {
+        on!(self, act, on_take_break, |app| app.take_break());
+        on!(self, act, on_set_stopwatch, |app, on| app.set_stopwatch(on));
+        on!(self, act, on_set_length, |app, text| app.type_length(&text));
+        on!(self, act, on_set_rest, |app, text| app.type_rest(&text));
+        on!(self, act, on_set_rest_auto, |app, auto| {
             let rest = app.timer.borrow().rest();
             app.set_rest(Rest { auto, ..rest });
         });
-        on!(act.on_choose, |app, index| app.choose(index));
-        on!(act.on_assign, |app, session, index| app.assign(session as i64, index));
-        on!(act.on_open_subject, |app, key| {
+        on!(self, act, on_choose, |app, index| app.choose(index));
+        on!(self, act, on_assign, |app, session, index| app.assign(session as i64, index));
+        on!(self, act, on_open_subject, |app, key| {
             app.place.subject.set(key as i64);
             app.refresh_main();
         });
-        on!(act.on_focus_subject, |app, key| app.focus_subject(key as i64));
-        on!(act.on_turn_week, |app, by| app.turn_week(by));
-        on!(act.on_add_note, |app| app.add_note());
+        on!(self, act, on_focus_subject, |app, key| app.focus_subject(key as i64));
+        on!(self, act, on_turn_week, |app, by| app.turn_week(by));
+        on!(self, act, on_add_note, |app| app.add_note());
         let weak = Rc::downgrade(self);
         act.on_note_typed(move |id, title, text, cursor| {
             weak.upgrade().map_or(-1, |app| app.note_typed(id as i64, &title, &text, cursor))
         });
-        let weak = Rc::downgrade(self);
-        act.on_note_joined(move |id, title, text| {
-            weak.upgrade().map_or(0, |app| app.note_joined(id as i64, &title, &text))
-        });
-        on!(act.on_note_copied, |app| app.say("Copied"));
-        on!(act.on_delete_note, |app, id| app.delete_note(id as i64));
-        on!(act.on_float_note, |app, id| app.float_from_page(id as i64));
-        on!(act.on_undo, |app| app.undo());
-        on!(act.on_tick_routine, |app, id, on| app.change(routines::set_tick(&app.db, id as i64, app.day.get(), on)));
-        on!(act.on_focus_routine, |app, id| app.focus_routine(id as i64));
-        on!(act.on_read_again, |app, id| app.change(reading::read_again(&app.db, id as i64, app.day.get())));
-        on!(act.on_finish_week_goal, |app, id, done| {
+        on!(self, act, on_note_joined, |app, id, title, text| app.note_joined(id as i64, &title, &text));
+        on!(self, act, on_note_copied, |app| app.say("Copied"));
+        on!(self, act, on_delete_note, |app, id| app.delete_note(id as i64));
+        on!(self, act, on_float_note, |app, id| app.float_from_page(id as i64));
+        on!(self, act, on_undo, |app| app.undo());
+        on!(self, act, on_tick_routine, |app, id, on| app.change(routines::set_tick(&app.db, id as i64, app.day.get(), on)));
+        on!(self, act, on_focus_routine, |app, id| app.focus_routine(id as i64));
+        on!(self, act, on_read_again, |app, id| app.change(reading::read_again(&app.db, id as i64, app.day.get())));
+        on!(self, act, on_finish_week_goal, |app, id, done| {
             app.change(goals::set_week_done(&app.db, id as i64, done.then_some(app.day.get())))
         });
-        on!(act.on_finish_goal, |app, id, done| {
+        on!(self, act, on_finish_goal, |app, id, done| {
             app.change(goals::set_done(&app.db, id as i64, done.then_some(app.day.get())))
         });
-        on!(act.on_move_goal, |app, id| {
+        on!(self, act, on_move_goal, |app, id| {
             app.change(goals::move_to_next(&app.db, id as i64))
         });
-        on!(act.on_promote, |app, id| {
+        on!(self, act, on_promote, |app, id| {
             if let Some(q) = app.check(goals::promote_wish(&app.db, id as i64, app.day.get())) {
                 app.say(&format!("Added to {}", q.label()));
             }
             app.refresh();
         });
-        on!(act.on_turn_year, |app, by| {
+        on!(self, act, on_turn_year, |app, by| {
             app.place.year.set(app.place.year.get() + by);
             app.place.picked.set(None);
             app.refresh_main();
         });
-        on!(act.on_pick_day, |app, quarter, column, row| {
+        on!(self, act, on_pick_day, |app, quarter, column, row| {
             let q = Quarter { year: app.place.year.get(), q: quarter as u8 };
             if let Some(day) = view::day_at(q, column, row).filter(|d| *d <= app.day.get()) {
                 app.place.picked.set(Some(day));
                 app.refresh_main();
             }
         });
-        on!(act.on_step_day, |app, by| {
+        on!(self, act, on_step_day, |app, by| {
             let last = Quarter { year: app.place.year.get(), q: 4 }.last_day();
             let from = app.place.picked.get().unwrap_or(app.day.get().min(last));
             let to = from + chrono::TimeDelta::days(by as i64);
@@ -429,19 +430,15 @@ impl App {
                 app.refresh_main();
             }
         });
-        on!(act.on_add, |app, kind, preset| app.open_form(kind, 0, preset));
-        on!(act.on_edit, |app, kind, id| app.open_form(kind, id as i64, 0));
+        on!(self, act, on_add, |app, kind, preset| app.open_form(kind, 0, preset));
+        on!(self, act, on_edit, |app, kind, id| app.open_form(kind, id as i64, 0));
 
         let form = Form::get(window);
-        on!(form.on_cancel, |app| app.close_form());
-        on!(form.on_save, |app| app.save_form());
-        on!(form.on_delete, |app| app.delete_form());
-        on!(form.on_due_in, |app, after| app.set_due(Some(app.day.get() + Days::new(after as u64))));
-        let weak = Rc::downgrade(self);
-        form.on_date_text(move |date| match weak.upgrade() {
-            Some(app) => view::day_text(view::from_date(date), app.day.get()).into(),
-            None => "".into(),
-        });
+        on!(self, form, on_cancel, |app| app.close_form());
+        on!(self, form, on_save, |app| app.save_form());
+        on!(self, form, on_delete, |app| app.delete_form());
+        on!(self, form, on_due_in, |app, after| app.set_due(Some(app.day.get() + Days::new(after as u64))));
+        on!(self, form, on_date_text, |app, date| view::day_text(view::from_date(date), app.day.get()).into());
         form.on_month_text(|date| view::from_date(date).format("%B %Y").to_string().into());
         form.on_blanks_before(|date| view::weekday(view::from_date(Date { day: 1, ..date })));
         form.on_days_in(|date| view::from_date(date).num_days_in_month() as i32);
@@ -752,8 +749,8 @@ impl App {
                 let Some(page) = (if page.trim().is_empty() { Some(0) } else { number(&page) }) else {
                     return say("Enter the page you are on as a number.");
                 };
-                if page > total || (id == 0 && page == total) {
-                    return say("Your page must be lower than the total.");
+                if let Some(error) = check_book_pages(id, page, total) {
+                    return say(error);
                 }
                 let per_day = form.get_per_day();
                 let per_day = match number(&per_day) {
@@ -864,5 +861,14 @@ mod tests {
         place.year.set(2025);
         place.new_day(day(2027, 12, 31), day(2028, 1, 1));
         assert_eq!(place.year.get(), 2025, "a year the user turned to stays");
+    }
+
+    #[test]
+    fn book_pages_validation_distinguishes_add_and_edit() {
+        assert_eq!(check_book_pages(0, 9, 10), None);
+        assert_eq!(check_book_pages(0, 10, 10), Some("Your page must be lower than the total."));
+        assert_eq!(check_book_pages(0, 11, 10), Some("Your page must be lower than the total."));
+        assert_eq!(check_book_pages(1, 10, 10), None);
+        assert_eq!(check_book_pages(1, 11, 10), Some("Your page must not be above the total."));
     }
 }

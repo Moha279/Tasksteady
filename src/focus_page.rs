@@ -68,7 +68,7 @@ impl App {
         let monday = week_start(today) - Days::new(7 * back as u64);
         let minutes = subjects::week(db, list, monday)?;
         data.set_subject_bars(ModelRc::new(VecModel::from(view::bars(minutes, monday, today))));
-        let which = if back == 0 { "This week" } else { "That week" };
+        let which = if back == 0 { "This week" } else { "Week total" };
         data.set_subject_total(format!("Hours per day. {which}: {}", view::time_text(minutes.iter().sum())).into());
         let sunday = monday + Days::new(6);
         data.set_subject_week(format!("{} to {}", monday.format("%-d %b"), sunday.format("%-d %b")).into());
