@@ -1,0 +1,40 @@
+import { Theme } from "theme.slint";
+import { LinkButton } from "parts.slint";
+
+// Comes 5 seconds before the screens turn black.
+export component EyeWarningWindow inherits Window {
+    in property <int> left: 5;
+    callback skip();
+    title: "Tasksteady eye break";
+    no-frame: true;
+    always-on-top: true;
+    background: Theme.ink;
+    default-font-family: Theme.text-font;
+    width: 270px;
+    height: 62px;
+    Rectangle {
+        border-width: 1px;
+        border-color: Theme.dark-track;
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 12px;
+            spacing: 10px;
+            cross-axis-alignment: center;
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                horizontal-stretch: 1;
+                Text { text: "Finish your sentence"; color: Theme.dark-text; font-size: 14px; font-weight: 700; }
+                Text {
+                    text: "Eye break in " + root.left;
+                    color: Theme.dark-icon;
+                    font-size: 13px;
+                    accessible-role: text;
+                    accessible-label: self.text;
+                    accessible-live-region: polite;
+                }
+            }
+            LinkButton { text: "Skip"; tint: Theme.dark-bar; clicked => { root.skip(); } }
+        }
+    }
+}

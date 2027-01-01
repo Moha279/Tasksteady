@@ -1,12 +1,13 @@
 //! Runs the real screens without a native window.
 
 use crate::main_window::sync;
-use crate::{Act, Bar, CopyRow, Data, DayPoint, EdgeWindow, Figure, Form, FormKind, LineKind, MainWindow, NoteRow, SessionRow, NoteWindow, PinnedWindow, SubjectRow, TaskRow, TimerState, TimerWindow};
-use tasksteady::notes;
+use crate::{Act, Bar, CopyRow, Data, DayPoint, EdgeWindow, EyeWarningWindow, Figure, Form, FormKind, LineKind, MainWindow, NoteRow, SessionRow, NoteWindow, PinnedWindow, SubjectRow, TaskRow, TimerState, TimerWindow};
+use crate::app::App;
+use tasksteady::{db, notes, settings};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Key, Platform, PointerEventButton, WindowAdapter, WindowEvent};
 use slint::{ComponentHandle, Global, LogicalPosition, Model, ModelRc, PhysicalSize, PlatformError, Rgb8Pixel, VecModel};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -195,6 +196,42 @@ fn a_long_message_stays_inside_the_window() {
 
 /// Reports what the callback of a slider or button was given.
 type Fades = Rc<RefCell<Vec<(i32, bool)>>>;
+
+#[test]
+fn only_skip_closes_the_eye_break_warning() {
+    let window = headless(270, 62);
+    let warning = EyeWarningWindow::new().unwrap();
+    warning.set_left(5);
+    let skipped = Rc::new(Cell::new(0));
+    let count = skipped.clone();
+    warning.on_skip(move || count.set(count.get() + 1));
+    warning.show().unwrap();
+    drag(&window, &[(60.0, 22.0)]);
+    drag(&window, &[(60.0, 42.0)]);
+    assert_eq!(skipped.get(), 0, "the text is no button");
+    drag(&window, &[(240.0, 31.0)]);
+    assert_eq!(skipped.get(), 1);
+}
+
+struct HeadlessApp;
+
+impl Platform for HeadlessApp {
+    fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
+        Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
+    }
+}
+
+/// The whole app without its main window, with data from yesterday and the shortcut off. Its timers never run,
+/// so nothing reaches the screen or the tray.
+pub(crate) fn headless_app(name: &str) -> Rc<App> {
+    let dir = std::env::temp_dir().join(format!("tasksteady-app-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("tasksteady.db");
+    let db = db::open(&path, crate::app::today() - chrono::Days::new(1)).unwrap();
+    settings::set_flag(&db, "quick_add_on", false).unwrap();
+    slint::platform::set_platform(Box::new(HeadlessApp)).unwrap();
+    App::start(db, path).unwrap()
+}
 
 fn headless(width: u32, height: u32) -> Rc<MinimalSoftwareWindow> {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
@@ -521,6 +558,100 @@ fn start_closes_the_times() {
             screen.press(Key::Escape);
         }
     }
+}
+
+/// Every call about eye breaks, and those of the two timer kinds beside them.
+fn eye_calls(screen: &Screen) -> Rc<RefCell<Vec<String>>> {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let act = Act::get(&screen.main);
+    let seen = calls.clone();
+    act.on_set_eye_breaks(move |on| seen.borrow_mut().push(format!("eyes {on}")));
+    let seen = calls.clone();
+    act.on_set_stopwatch(move |on| seen.borrow_mut().push(format!("stopwatch {on}")));
+    let seen = calls.clone();
+    act.on_show_eye_break(move || seen.borrow_mut().push("preview".into()));
+    calls
+}
+
+/// Clicks all over the space that the open times take, except on the field, and returns how often "Preview" was hit.
+fn previews(screen: &Screen, calls: &RefCell<Vec<String>>) -> usize {
+    std::thread::sleep(std::time::Duration::from_millis(170));
+    screen.draw();
+    calls.borrow_mut().clear();
+    for y in (410..560).step_by(8) {
+        drag(&screen.window, &[(310.0, y as f32)]);
+    }
+    calls.borrow().iter().filter(|c| *c == "preview").count()
+}
+
+#[test]
+fn eye_breaks_stand_beside_the_timer_kinds() {
+    let screen = Screen::open(5, 0);
+    let (data, calls) = (Data::get(&screen.main), eye_calls(&screen));
+    let click = |x: f32| {
+        calls.borrow_mut().clear();
+        drag(&screen.window, &[(x, 92.0)]);
+        calls.borrow().join(",")
+    };
+    assert_eq!(click(280.0), "eyes true");
+    assert_eq!((click(60.0), click(190.0)), ("stopwatch false".into(), "stopwatch true".into()));
+    data.set_eye_breaks(true);
+    data.set_timer(TimerState::Running);
+    screen.draw();
+    assert_eq!(click(280.0), "eyes false", "also while a session runs");
+}
+
+#[test]
+fn eye_breaks_add_a_row_to_the_times_but_do_not_open_them() {
+    let screen = Screen::open(5, 0);
+    let (data, calls) = (Data::get(&screen.main), eye_calls(&screen));
+    let typed = Rc::new(RefCell::new(String::new()));
+    let seen = typed.clone();
+    Act::get(&screen.main).on_set_eye_sentence(move |text| *seen.borrow_mut() = text.to_string());
+    data.set_eye_breaks(true);
+    assert_eq!(previews(&screen, &calls), 0, "switching on opens nothing");
+    data.set_eye_breaks(false);
+    drag(&screen.window, &[(230.0, 386.0)]);
+    assert_eq!(previews(&screen, &calls), 0, "no row without eye breaks");
+    data.set_eye_breaks(true);
+    assert!(previews(&screen, &calls) > 0);
+    drag(&screen.window, &[(100.0, 528.0)]);
+    type_text(&screen, "Blink");
+    assert_eq!(*typed.borrow(), "Blink");
+    drag(&screen.window, &[(185.0, 261.0)]);
+    assert_eq!(previews(&screen, &calls), 0, "start closes the times");
+}
+
+#[test]
+fn the_times_fit_the_smallest_window() {
+    let screen = Screen::open(5, 0);
+    let (data, calls) = (Data::get(&screen.main), eye_calls(&screen));
+    data.set_eye_breaks(true);
+    sessions(&screen, &[8, 7, 6, 5, 4, 3, 2, 1]);
+    screen.window.set_size(PhysicalSize::new(900, 600));
+    screen.draw();
+    let deleted = Rc::new(Cell::new(0));
+    let seen = deleted.clone();
+    Act::get(&screen.main).on_delete_session(move |_| seen.set(seen.get() + 1));
+    let toggle = || {
+        drag(&screen.window, &[(230.0, 346.0)]);
+        std::thread::sleep(std::time::Duration::from_millis(170));
+        screen.draw();
+    };
+    let clicks = |x: f32| {
+        calls.borrow_mut().clear();
+        deleted.set(0);
+        // The white area ends at 541.
+        (370..541).step_by(6).for_each(|y| drag(&screen.window, &[(x, y as f32)]));
+        (calls.borrow().iter().filter(|c| *c == "preview").count(), deleted.get())
+    };
+    toggle();
+    let (preview, sessions) = clicks(313.0);
+    assert!(preview > 1, "all of it can be reached: {preview}");
+    assert_eq!(sessions, 0, "the sessions give their place");
+    toggle();
+    let (preview, sessions) = clicks(313.0);
+    assert!(preview == 0 && sessions > 0);
 }
 
 fn sessions(screen: &Screen, ids: &[i32]) -> Rc<VecModel<SessionRow>> {

@@ -1,12 +1,12 @@
 //! Focus: the timer with its settings, today's sessions, and the hours per subject.
 
-use crate::app::{App, local, now_ms, state_of};
+use crate::app::{App, local, now_ms, on, state_of};
 use crate::main_window::{FOCUS, Main, sync};
-use crate::{Data, Figure, view};
+use crate::{Act, Data, Figure, view};
 use chrono::Days;
 use tasksteady::day::week_start;
 use tasksteady::focus::{self, Length, Phase, Rest, Source, Target};
-use tasksteady::{routines, settings, subjects, tasks};
+use tasksteady::{eyes, routines, settings, subjects, tasks};
 use slint::{Global, ModelRc, SharedString, VecModel};
 use std::rc::Rc;
 
@@ -81,8 +81,34 @@ impl App {
         if data.get_rest_text().trim().parse() != Ok(rest.minutes) {
             data.set_rest_text(rest.minutes.to_string().into());
         }
+        data.set_eye_breaks(settings::flag(db, "eye_breaks")? == Some(true));
+        let sentence = settings::get(db, "eye_sentence")?.unwrap_or_default();
+        if eyes::own(&data.get_eye_sentence()) != sentence {
+            data.set_eye_sentence(sentence.into());
+        }
         self.show_clock(main);
         Ok(())
+    }
+
+    pub fn connect_eyes(self: &Rc<Self>, act: &Act) {
+        on!(self, act, on_set_eye_breaks, |app, on| {
+            app.set_eye_breaks(on);
+            app.say(if on { "Eye breaks are on: 20 seconds every 20 minutes." } else { "Eye breaks are off." });
+            app.refresh_main();
+        });
+        on!(self, act, on_set_eye_sentence, |app, text| {
+            let own = eyes::own(&text);
+            app.check(settings::set(&app.db, "eye_sentence", &own));
+            if text.chars().count() > eyes::MOST
+                && let Some(main) = &*app.main.borrow()
+            {
+                Data::get(&main.window).set_eye_sentence(own.into());
+            }
+        });
+        on!(self, act, on_show_eye_break, |app| {
+            let text = app.main.borrow().as_ref().map(|main| Data::get(&main.window).get_eye_sentence());
+            app.show_eye_break(&text.unwrap_or_default());
+        });
     }
 
     /// The stored session that the clock still counts for.
@@ -208,7 +234,73 @@ fn typed(text: &str, least: u32, most: u32) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
-    use super::typed;
+    use super::*;
+    use crate::app::Gone;
+    use crate::main_window::FOCUS;
+    use crate::ui_tests::headless_app;
+    use slint::ComponentHandle;
+    use tasksteady::focus::Session;
+
+    fn page<T>(app: &App, read: impl FnOnce(Data, Act) -> T) -> T {
+        let main = app.main.borrow();
+        let window = &main.as_ref().unwrap().window;
+        read(Data::get(window), Act::get(window))
+    }
+
+    fn open(name: &str) -> Rc<App> {
+        let app = headless_app(name);
+        app.place.tab.set(FOCUS);
+        app.open_main();
+        app
+    }
+
+    /// What a click does, without holding the window meanwhile.
+    fn invoke(app: &App, call: impl FnOnce(Act)) {
+        let window = app.main.borrow().as_ref().unwrap().window.clone_strong();
+        call(Act::get(&window));
+    }
+
+    #[test]
+    fn the_eye_break_switch_is_stored_and_says_so() {
+        let app = open("eyes-page");
+        let told = |app: &App| page(app, |data, _| (data.get_message().to_string(), data.get_eye_breaks()));
+        let stored = || settings::flag(&app.db, "eye_breaks").unwrap();
+        invoke(&app, |act| act.invoke_set_eye_breaks(true));
+        assert_eq!(told(&app), ("Eye breaks are on: 20 seconds every 20 minutes.".into(), true));
+        assert_eq!(stored(), Some(true));
+        invoke(&app, |act| act.invoke_set_eye_breaks(false));
+        assert_eq!(told(&app), ("Eye breaks are off.".into(), false));
+        assert_eq!(stored(), Some(false));
+        let session = Session { row: None, target: Target::plain(), started: 0, ended: 60, seconds: 60, note: String::new() };
+        app.offer("Session deleted", Gone::Session(session, app.day.get()), "Undo");
+        invoke(&app, |act| act.invoke_set_eye_breaks(true));
+        assert!(app.gone.borrow().is_some(), "an open Undo stays");
+    }
+
+    #[test]
+    fn a_long_sentence_is_cut_while_typing() {
+        let app = open("eyes-long");
+        invoke(&app, |act| act.invoke_set_eye_sentence("x".repeat(100).into()));
+        assert_eq!(page(&app, |data, _| data.get_eye_sentence().len()), 80);
+        assert_eq!(settings::get(&app.db, "eye_sentence").unwrap().unwrap().len(), 80);
+    }
+
+    #[test]
+    fn a_space_while_typing_stays() {
+        let app = open("eyes-space");
+        page(&app, |data, _| data.set_eye_sentence("Look ".into()));
+        invoke(&app, |act| act.invoke_set_eye_sentence("Look ".into()));
+        app.refresh_main();
+        assert_eq!(page(&app, |data, _| data.get_eye_sentence()), "Look ");
+    }
+
+    #[test]
+    fn preview_uses_what_is_in_the_field() {
+        let app = open("eyes-preview");
+        page(&app, |data, _| data.set_eye_sentence("Mine".into()));
+        invoke(&app, |act| act.invoke_show_eye_break());
+        assert_eq!(app.eye_sentence_shown().as_deref(), Some("Mine"));
+    }
 
     #[test]
     fn typed_numbers() {

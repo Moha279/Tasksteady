@@ -382,6 +382,7 @@ impl App {
             let rest = app.timer.borrow().rest();
             app.set_rest(Rest { auto, ..rest });
         });
+        self.connect_eyes(&act);
         on!(self, act, on_choose, |app, index| app.choose(index));
         on!(self, act, on_assign, |app, session, index| app.assign(session as i64, index));
         on!(self, act, on_open_subject, |app, key| {
