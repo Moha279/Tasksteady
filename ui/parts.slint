@@ -568,6 +568,20 @@ export component Switch inherits Rectangle {
     }
 }
 
+// On or off. It shows `checked` and only reports a click.
+export component Toggle inherits Press {
+    in property <bool> checked;
+    accessible-role: switch;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    width: 40px;
+    height: 22px;
+    radius: 11px;
+    ring: Theme.ink;
+    background: root.checked ? (root.hover ? Theme.kept-hover : Theme.kept) : (root.hover ? Theme.soft : Theme.quadrant[4]);
+    Rectangle { x: root.checked ? 21px : 3px; y: 3px; width: 16px; height: 16px; border-radius: 8px; background: white; }
+}
+
 // One choice out of many, in a list that opens.
 export component Select inherits Press {
     in property <[string]> options;

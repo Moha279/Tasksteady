@@ -10,6 +10,24 @@ import { Goals } from "goals.slint";
 import { Home } from "home.slint";
 import { Focus } from "focus.slint";
 import { Notes } from "notes.slint";
+import { Settings } from "settings.slint";
+
+component Tab inherits Press {
+    in property <string> name;
+    in property <int> key;
+    property <bool> current: Data.tab == root.key;
+    label: root.name;
+    accessible-role: tab;
+    accessible-item-selected: root.current;
+    background: root.current ? #edf4f4 : root.hover ? Theme.ground : transparent;
+    clicked => { Act.tab(root.key); }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        Label { text: root.name; font-size: 16px; font-weight: root.current ? 700 : 500; color: root.current ? Theme.ink : Theme.soft; overflow: clip; }
+    }
+    if root.current: Rectangle { x: 0; y: parent.height - 3px; width: parent.width; height: 3px; background: Theme.kept; }
+}
 
 export component MainWindow inherits Window {
     in property <image> picture;
@@ -37,20 +55,12 @@ export component MainWindow inherits Window {
                 padding-left: 14px;
                 spacing: 8px;
                 alignment: start;
-                for page in [{ name: "Home", key: 4 }, { name: "Today", key: 0 }, { name: "Tasks", key: 1 }, { name: "Focus", key: 5 }, { name: "Routines", key: 2 }, { name: "Goals", key: 3 }, { name: "Notes", key: 6 }]: Press {
-                    property <bool> current: Data.tab == page.key;
-                    label: page.name;
-                    accessible-role: tab;
-                    accessible-item-selected: self.current;
-                    background: self.current ? #edf4f4 : self.hover ? Theme.ground : transparent;
-                    clicked => { Act.tab(page.key); }
-                    HorizontalLayout {
-                        padding-left: 10px;
-                        padding-right: 10px;
-                        Label { text: page.name; font-size: 16px; font-weight: current ? 700 : 500; color: current ? Theme.ink : Theme.soft; overflow: clip; }
-                    }
-                    if self.current: Rectangle { x: 0; y: parent.height - 3px; width: parent.width; height: 3px; background: Theme.kept; }
-                }
+                for page in [{ name: "Home", key: 4 }, { name: "Today", key: 0 }, { name: "Tasks", key: 1 }, { name: "Focus", key: 5 }, { name: "Routines", key: 2 }, { name: "Goals", key: 3 }, { name: "Notes", key: 6 }]: Tab { name: page.name; key: page.key; }
+            }
+            HorizontalLayout {
+                x: parent.width - self.width - 14px;
+                width: self.preferred-width;
+                Tab { name: "Settings"; key: 7; }
             }
         }
         Rectangle {
@@ -70,6 +80,7 @@ export component MainWindow inherits Window {
                 if Data.tab == 4: Home { }
                 if Data.tab == 5: Focus { low: root.height < 680px; }
                 if Data.tab == 6: Notes { }
+                if Data.tab == 7: Settings { }
             }
             if Data.message != "": Rectangle {
                 y: parent.height - self.height - 24px;

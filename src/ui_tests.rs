@@ -767,3 +767,80 @@ fn done_list_shows_truncation_note_at_limit() {
     screen.draw();
     assert!(header_ink() > 40, "expected truncation note in Panel header");
 }
+
+type Seen<T> = Rc<RefCell<Vec<T>>>;
+
+/// Clicks everywhere on the right of the open page, at this size of the window.
+fn click_all_over(screen: &Screen, width: u32, height: u32) {
+    screen.window.set_size(PhysicalSize::new(width, height));
+    screen.draw();
+    for y in (60..height - 20).step_by(9) {
+        for x in (width / 2..width - 20).step_by(18) {
+            drag(&screen.window, &[(x as f32, y as f32)]);
+        }
+    }
+}
+
+/// Notes down what a switch or button of Settings reports, each answer once.
+macro_rules! seen {
+    ($screen:expr, $event:ident $(, $arg:ident)?) => {{
+        let seen = Seen::default();
+        let list = seen.clone();
+        Act::get(&$screen.main).$event(move |$($arg)?| {
+            #[allow(unused_mut, unused_assignments)]
+            let mut value = Default::default();
+            $(value = $arg.into();)?
+            if list.borrow().last() != Some(&value) {
+                list.borrow_mut().push(value);
+            }
+        });
+        seen
+    }};
+}
+
+#[test]
+fn every_tab_stays_where_it_was_and_settings_is_at_the_right_end() {
+    let screen = Screen::open(4, 0);
+    let tabs: Seen<i32> = seen!(screen, on_tab, key);
+    // As in tools/measure.ps1.
+    for x in [40, 118, 186, 253, 332, 411, 481, 950] {
+        drag(&screen.window, &[(x as f32, 24.0)]);
+    }
+    assert_eq!(*tabs.borrow(), [4, 0, 1, 5, 2, 3, 6, 7]);
+}
+
+#[test]
+fn the_general_switches_report_the_opposite_state() {
+    let screen = Screen::open(7, 0);
+    Data::get(&screen.main).set_sound(true);
+    let start: Seen<bool> = seen!(screen, on_set_autostart, on);
+    let sound: Seen<bool> = seen!(screen, on_set_sound, on);
+    click_all_over(&screen, 900, 600);
+    assert_eq!((start.borrow().as_slice(), sound.borrow().as_slice()), ([true].as_slice(), [false].as_slice()));
+}
+
+#[test]
+fn the_licence_row_needs_its_file() {
+    let screen = Screen::open(7, 0);
+    Data::get(&screen.main).set_settings_part(3);
+    let source: Seen<()> = seen!(screen, on_open_source);
+    let licences: Seen<()> = seen!(screen, on_open_licences);
+    click_all_over(&screen, 900, 600);
+    assert_eq!((source.borrow().len(), licences.borrow().len()), (1, 0));
+    Data::get(&screen.main).set_licences(true);
+    click_all_over(&screen, 900, 600);
+    assert_eq!(licences.borrow().len(), 1);
+}
+
+#[test]
+fn the_parts_of_settings_open_from_the_list() {
+    let screen = Screen::open(7, 0);
+    let data = Data::get(&screen.main);
+    let mut parts = vec![data.get_settings_part()];
+    for y in (70..400).step_by(6) {
+        drag(&screen.window, &[(100.0, y as f32)]);
+        parts.push(data.get_settings_part());
+    }
+    parts.dedup();
+    assert_eq!(parts, [0, 1, 2, 3]);
+}

@@ -241,7 +241,7 @@ impl App {
             Some(text) if in_time && saved => {
                 self.say(&text);
                 if counts_up {
-                    win::play_done_sound();
+                    self.play_sound();
                 }
             }
             None if in_time => self.say("Under a minute, not saved"),
@@ -359,7 +359,7 @@ impl App {
         match tick {
             Tick::Nothing => return self.refresh_timer(),
             Tick::BreakOver => {
-                win::play_done_sound();
+                self.play_sound();
                 self.say("Break is over");
             }
             Tick::Checkpoint | Tick::TimeUp => {
@@ -373,7 +373,7 @@ impl App {
                 }
                 if tick == Tick::TimeUp {
                     self.timer.borrow_mut().rest_by_itself(now);
-                    win::play_done_sound();
+                    self.play_sound();
                     if !self.float.state().shown {
                         self.show_timer(true);
                     }
@@ -519,8 +519,7 @@ impl App {
         self.tray.on_quick_add(on(|app| app.quick_add()));
         self.tray.set_autostart(win::autostart_enabled());
         self.tray.on_toggle_autostart(on(|app| {
-            app.check(win::autostart(!win::autostart_enabled()));
-            app.tray.set_autostart(win::autostart_enabled());
+            app.set_autostart(!win::autostart_enabled());
         }));
         self.tray.on_open(on(|app| app.open_main()));
         self.tray.on_pressed(on(|app| {
