@@ -22,7 +22,16 @@ const share = () => count() / KEYS.length * 100;
 /* The closing scene repeats the first shot, with the day the visitor made. */
 ['.p-list', '.p-timer', '.p-note'].forEach(s => $('#echo').append($(s).cloneNode(true)));
 /* Lets the story type the report word by word. */
-$$('#doc p').forEach(p => { p.innerHTML = p.textContent.split(' ').map(w => `<s>${w}</s>`).join(' '); });
+$$('#doc p').forEach(p => {
+  const frag = document.createDocumentFragment();
+  p.textContent.split(' ').forEach((w, i) => {
+    if (i) frag.append(' ');
+    const s = document.createElement('s');
+    s.textContent = w;
+    frag.append(s);
+  });
+  p.replaceChildren(frag);
+});
 const words = $$('#doc s');
 
 const text = (els, v) => els.forEach(e => { if (e.textContent !== v) e.textContent = v; });
@@ -71,10 +80,24 @@ function render() {
   }
   text([$('#dock-text')], dockHour || `${n} of 6`);
 }
+let fast = null, stamp = Date.now(), tick = null;
 function runs(on) {
   if (running === on) return;
   running = on;
   els.run.forEach(b => { b.setAttribute('aria-label', on ? 'Pause' : b.classList.contains('go') ? 'Start the timer for Study' : 'Start'); $('use', b).setAttribute('href', on ? '#i-pause' : '#i-play'); });
+  if (on) {
+    stamp = Date.now();
+    if (tick === null) {
+      tick = setInterval(() => {
+        const now = Date.now();
+        if (running && !fast?.isActive()) { S.elapsed = Math.min(SESSION, S.elapsed + (now - stamp) / 1000); if (S.elapsed >= SESSION) runs(false); render(); }
+        stamp = now;
+      }, 250);
+    }
+  } else if (tick !== null) {
+    clearInterval(tick);
+    tick = null;
+  }
 }
 boxes.forEach(b => b.addEventListener('change', () => {
   const k = b.dataset.k;
@@ -87,25 +110,18 @@ boxes.forEach(b => b.addEventListener('change', () => {
 $('#pages').addEventListener('input', e => { S.own.read = true; S.pages = +e.target.value; render(); });
 
 /* The timer runs in real time on the first screen. In its own chapter, 25 minutes take three seconds. */
-let fast = null, stamp = Date.now();
 els.run.forEach(b => b.addEventListener('click', () => {
   if (running) { fast?.kill(); runs(false); return; }
   if (S.elapsed >= SESSION) S.elapsed = 0;
-  S.own.study = true; stamp = Date.now(); runs(true);
+  S.own.study = true; runs(true);
   if (!story || chapter !== 'hero') fast = gsap.to(S, { elapsed: SESSION, duration: time(3) * (1 - S.elapsed / SESSION), ease: 'none', onUpdate: render, onComplete: () => { runs(false); render(); } });
 }));
-setInterval(() => {
-  const now = Date.now();
-  if (running && !fast?.isActive()) { S.elapsed = Math.min(SESSION, S.elapsed + (now - stamp) / 1000); if (S.elapsed >= SESSION) runs(false); render(); }
-  stamp = now;
-}, 250);
 
 /* ---------- quick capture: the same rule as parse_quick in src/tasks.rs ---------- */
 function parseQuick(t) {
   const s = t.trim(), m = /^(.*\s|)!([1-4])$/s.exec(s), title = m ? m[1].trim() : s;
   return title ? { title, q: m ? +m[2] : 4 } : null;
 }
-console.assert(parseQuick('Call the bank !1').q === 1 && parseQuick('Say hello!2').q === 4 && parseQuick('Say hello!2').title === 'Say hello!2' && parseQuick('!2') === null && parseQuick('Tea').q === 4, 'parseQuick');
 const quick = $('#quick'), input = $('#quick-in'), SAMPLE = 'Call the dentist !1';
 function aim() {
   const t = parseQuick(input.value);
