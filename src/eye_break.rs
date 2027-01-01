@@ -72,7 +72,7 @@ impl App {
 
     /// The warning, and after it the black screen. An empty sentence means one of ours.
     pub fn show_eye_break(self: &Rc<Self>, sentence: &str) {
-        if !matches!(*self.eyes.open.borrow(), Open::Nothing) {
+        if self.eye_break_open() {
             return;
         }
         let Some(window) = self.check(self.open_warning()) else { return self.count_eyes() };
@@ -135,6 +135,11 @@ impl App {
         }
     }
 
+    /// The warning or the black.
+    pub fn eye_break_open(&self) -> bool {
+        !matches!(*self.eyes.open.borrow(), Open::Nothing)
+    }
+
     pub fn is_dark(&self) -> bool {
         matches!(*self.eyes.open.borrow(), Open::Dark(_))
     }
@@ -163,7 +168,7 @@ impl App {
         }
         if rests {
             self.close_eye_break();
-        } else if matches!(*self.eyes.open.borrow(), Open::Nothing) {
+        } else if !self.eye_break_open() {
             self.count_eyes();
         }
     }
@@ -280,20 +285,34 @@ mod tests {
         assert_eq!((state(&app), waits(&app)), ("warning", Some(Duration::from_secs(1))));
     }
 
+    /// A focus minute whose end comes with the next tick, with the ticks a running app has.
+    fn nearly_over(app: &App) {
+        let now = now_ms();
+        let mut timer = app.timer.borrow_mut();
+        timer.set_length(Length::Down(1));
+        timer.start(Target::plain(), now - 61_000);
+        for ago in (1..=12).rev() {
+            timer.tick(now - ago * 5_000);
+        }
+    }
+
+    #[test]
+    fn the_end_of_the_focus_time_leaves_the_count_alone() {
+        let app = headless_app("eyes-time-up-count");
+        app.set_eye_breaks(true);
+        nearly_over(&app);
+        let left = Duration::from_secs(300);
+        app.look_in(left);
+        app.tick();
+        assert!(app.timer.borrow().phase() == Phase::Finished);
+        assert_eq!((state(&app), waits(&app)), ("nothing", Some(left)), "short sessions would never get a break");
+    }
+
     #[test]
     fn the_end_of_the_focus_time_closes_the_eye_break() {
         let app = headless_app("eyes-time-up");
         app.set_eye_breaks(true);
-        // A minute that began 59 seconds ago, with the ticks a running app has.
-        let now = now_ms();
-        {
-            let mut timer = app.timer.borrow_mut();
-            timer.set_length(Length::Down(1));
-            timer.start(Target::plain(), now - 61_000);
-            for ago in (1..=12).rev() {
-                timer.tick(now - ago * 5_000);
-            }
-        }
+        nearly_over(&app);
         app.show_eye_break("Mine");
         app.tick();
         assert!(app.timer.borrow().phase() == Phase::Finished);
