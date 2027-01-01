@@ -10,7 +10,7 @@ use windows::Win32::Graphics::{Dwm::*, Gdi::*};
 use windows::Win32::System::{Diagnostics::Debug::MessageBeep, Registry::*, Threading::*};
 use windows::Win32::UI::Controls::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, HSTRING, PCWSTR, PWSTR, w};
 
@@ -281,6 +281,12 @@ pub fn autostart(on: bool) -> std::io::Result<()> {
         unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, w!("Tasksteady")) }
     };
     result.ok().map_err(Into::into)
+}
+
+/// Opens a folder, file or web page with the program Windows uses for it.
+pub fn open(target: &std::ffi::OsStr) -> bool {
+    // By its documentation, a value above 32 means success.
+    unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(target), None, None, SW_SHOWNORMAL) }.0 as isize > 32
 }
 
 pub fn play_done_sound() {

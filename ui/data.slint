@@ -34,7 +34,7 @@ export struct Figure { value: string, unit: string, words: string }
 export struct NoteRow { id: int, title: string, text: string, at: string }
 
 export global Data {
-    // 0 Today, 1 Tasks, 2 Routines, 3 Goals, 4 Home, 5 Focus, 6 Notes. The numbers are stored, so they do not follow the order on screen.
+    // 0 Today, 1 Tasks, 2 Routines, 3 Goals, 4 Home, 5 Focus, 6 Notes, 7 Settings. The numbers are stored, so they do not follow the order on screen.
     in-out property <int> tab: 4;
     in property <string> message;
     // The button in the message, if it has one.
@@ -85,6 +85,14 @@ export global Data {
     in property <int> floating-note;
     // The note that gets the keyboard as soon as it is on screen.
     in-out property <int> fresh-note;
+
+    // 0 General, 1 Data, 2 Updates, 3 About.
+    in-out property <int> settings-part;
+    in property <bool> autostart;
+    in property <bool> sound;
+    in property <string> version;
+    // The list of licences is beside the program.
+    in property <bool> licences;
 
     in property <string> date;
     in property <int> kept;
@@ -163,6 +171,11 @@ export global Act {
     callback delete-note(id: int);
     callback float-note(id: int);
     callback undo();
+
+    callback set-autostart(on: bool);
+    callback set-sound(on: bool);
+    callback open-source();
+    callback open-licences();
 
     callback tick-routine(id: int, on: bool);
     callback focus-routine(id: int);

@@ -8,6 +8,7 @@ mod main_window;
 mod note_page;
 mod pinned;
 mod quickadd;
+mod settings_page;
 mod tips;
 #[cfg(test)]
 mod ui_tests;

@@ -1,0 +1,96 @@
+import { Theme } from "theme.slint";
+import { Data, Act } from "data.slint";
+import { Press, Label, Button, Panel, Divider, Toggle } from "parts.slint";
+
+// One setting: its name, what it means, and its control on the right.
+component SettingRow inherits VerticalLayout {
+    in property <string> title;
+    in property <string> text;
+    // The text tells about a problem.
+    in property <bool> late;
+    spacing: 10px;
+    HorizontalLayout {
+        min-height: 42px;
+        spacing: 16px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Label { text: root.title; font-weight: 600; min-width: 40px; }
+            if root.text != "": Text { text: root.text; color: root.late ? Theme.late : Theme.soft; font-size: 12.5px; wrap: word-wrap; min-width: 40px; }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            cross-axis-alignment: center;
+            @children
+        }
+    }
+    Divider { }
+}
+
+component General inherits VerticalLayout {
+    spacing: 10px;
+    SettingRow {
+        title: "Start with Windows";
+        text: "Opens quietly in the tray";
+        Toggle { label: "Start with Windows"; checked: Data.autostart; clicked => { Act.set-autostart(!Data.autostart); } }
+    }
+    SettingRow {
+        title: "Sound when the timer or a break ends";
+        Toggle { label: "Sound when the timer or a break ends"; checked: Data.sound; clicked => { Act.set-sound(!Data.sound); } }
+    }
+}
+
+component About inherits VerticalLayout {
+    spacing: 10px;
+    SettingRow {
+        title: "Tasksteady " + Data.version;
+        text: "Free software under GPL-3.0";
+        Button { text: "Source code"; clicked => { Act.open-source(); } }
+    }
+    SettingRow {
+        title: "Privacy";
+        text: "No account, no tracking, no ads. The update check is the only network request.";
+    }
+    if Data.licences: SettingRow {
+        title: "Licences";
+        text: "Slint, SQLite and others";
+        Button { text: "Show"; clicked => { Act.open-licences(); } }
+    }
+}
+
+export component Settings inherits HorizontalLayout {
+    property <[string]> parts: ["General", "Data", "Updates", "About"];
+    spacing: 14px;
+    Rectangle {
+        width: 200px;
+        background: Theme.paper;
+        border-radius: 8px;
+        VerticalLayout {
+            padding: 10px;
+            spacing: 2px;
+            alignment: start;
+            for part[i] in root.parts: Press {
+                property <bool> current: Data.settings-part == i;
+                label: part;
+                accessible-role: tab;
+                accessible-item-selected: self.current;
+                height: 36px;
+                background: self.current ? Theme.tint : self.hover ? Theme.ground : transparent;
+                clicked => { Data.settings-part = i; }
+                Label { x: 10px; width: parent.width - 20px; height: 100%; text: part; font-size: 15px; font-weight: parent.current ? 700 : 600; }
+            }
+        }
+    }
+    Panel {
+        horizontal-stretch: 1;
+        heading: root.parts[Data.settings-part];
+        VerticalLayout {
+            vertical-stretch: 1;
+            alignment: start;
+            padding-top: 6px;
+            if Data.settings-part == 0: General { }
+            if Data.settings-part == 3: About { }
+        }
+    }
+}

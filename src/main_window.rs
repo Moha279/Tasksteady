@@ -21,6 +21,7 @@ type Rows<T> = Rc<VecModel<T>>;
 pub const HOME: i32 = 4;
 pub const FOCUS: i32 = 5;
 pub const NOTES: i32 = 6;
+pub const SETTINGS: i32 = 7;
 
 /// What the user looks at. Kept while the window is closed, so it opens at the same place.
 pub struct Place {
@@ -236,6 +237,7 @@ impl App {
             HOME => self.fill_home(main)?,
             FOCUS => self.fill_focus(main)?,
             NOTES => self.fill_notes(main)?,
+            SETTINGS => self.fill_settings(main)?,
             _ => self.fill_goals(main, &data)?,
         }
         Ok(())
@@ -390,6 +392,7 @@ impl App {
         on!(self, act, on_note_copied, |app| app.say("Copied"));
         on!(self, act, on_delete_note, |app, id| app.delete_note(id as i64));
         on!(self, act, on_float_note, |app, id| app.float_from_page(id as i64));
+        self.connect_settings(&act);
         on!(self, act, on_undo, |app| app.undo());
         on!(self, act, on_tick_routine, |app, id, on| app.change(routines::set_tick(&app.db, id as i64, app.day.get(), on)));
         on!(self, act, on_focus_routine, |app, id| app.focus_routine(id as i64));

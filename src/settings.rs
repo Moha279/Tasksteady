@@ -35,6 +35,19 @@ pub fn set(db: &Db, key: &str, value: &str) -> Result<()> {
     Ok(())
 }
 
+/// A switch. `None` when it was never used.
+pub fn flag(db: &Db, key: &str) -> Result<Option<bool>> {
+    Ok(match get(db, key)?.as_deref() {
+        Some("1") => Some(true),
+        Some("0") => Some(false),
+        _ => None,
+    })
+}
+
+pub fn set_flag(db: &Db, key: &str, on: bool) -> Result<()> {
+    set(db, key, if on { "1" } else { "0" })
+}
+
 /// The closed groups, as "page/heading".
 pub fn folded(db: &Db) -> Result<Vec<String>> {
     Ok(get(db, "folded")?.unwrap_or_default().lines().map(String::from).collect())
@@ -281,5 +294,17 @@ mod tests {
         assert_eq!(folded(&db).unwrap(), ["1/My lists", "0/Morning"]);
         toggle_fold(&db, "1/My lists").unwrap();
         assert_eq!(folded(&db).unwrap(), ["0/Morning"]);
+    }
+
+    #[test]
+    fn a_flag_survives_and_nonsense_is_no_answer() {
+        let db = db::open_memory();
+        assert_eq!(flag(&db, "sound").unwrap(), None);
+        set_flag(&db, "sound", false).unwrap();
+        assert_eq!(flag(&db, "sound").unwrap(), Some(false));
+        set_flag(&db, "sound", true).unwrap();
+        assert_eq!(flag(&db, "sound").unwrap(), Some(true));
+        set(&db, "sound", "maybe").unwrap();
+        assert_eq!(flag(&db, "sound").unwrap(), None);
     }
 }
