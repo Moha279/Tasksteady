@@ -3,7 +3,7 @@
 
 use crate::app::{App, Gone, on, when_created};
 use crate::{Act, Data, Date, Form, FormKind, MainWindow, view, win};
-use crate::{BookRow, CheckRow, GoalRow, ListRow, NoteRow, PinRow, QuarterRow, RoutineRow, SessionRow, SubjectRow, TaskRow, WeekLine};
+use crate::{BookRow, CheckRow, CopyRow, GoalRow, ListRow, NoteRow, PinRow, QuarterRow, RoutineRow, SessionRow, SubjectRow, TaskRow, WeekLine};
 use chrono::{Datelike, Days};
 use tasksteady::day::{Day, Quarter};
 use tasksteady::focus::{self, Phase, Rest, Target};
@@ -83,6 +83,7 @@ pub struct Main {
     pub sessions: Rows<SessionRow>,
     pub subjects: Rows<SubjectRow>,
     pub notes: Rows<NoteRow>,
+    pub copies: Rows<CopyRow>,
     /// The whole year, then its four quarters.
     goals: [Rows<GoalRow>; 5],
     choices: RefCell<Choices>,
@@ -165,6 +166,7 @@ impl App {
                 sessions: Rows::default(),
                 subjects: Rows::default(),
                 notes: Rows::default(),
+                copies: Rows::default(),
                 goals: Default::default(),
                 choices: RefCell::default(),
                 window,
@@ -853,6 +855,7 @@ impl Main {
         data.set_sessions(self.sessions.clone().into());
         data.set_subjects(self.subjects.clone().into());
         data.set_notes(self.notes.clone().into());
+        data.set_copies(self.copies.clone().into());
     }
 }
 

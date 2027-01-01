@@ -284,10 +284,16 @@ fn make_ready(copy: &Path, incoming: &Path, answer: Option<String>) -> std::io::
         if let Some(answer) = answer {
             conn.execute("INSERT INTO setting(key, value) VALUES('update_check', ?1)", [answer])?;
         }
-        // Brings everything into the one file that is moved, or fails.
-        conn.query_row("PRAGMA journal_mode=DELETE", [], |_| Ok(()))
+        into_one_file(&conn)
     };
     ready().map_err(std::io::Error::other)
+}
+
+/// Brings everything into the one file that is moved, or fails.
+fn into_one_file(conn: &Connection) -> Result<()> {
+    // SQLite answers with the mode now in force. In any other, data could be left in the -wal file.
+    let mode: String = conn.query_row("PRAGMA journal_mode=DELETE", [], |r| r.get(0))?;
+    if mode == "delete" { Ok(()) } else { Err(refused("The copy could not be written into one file.")) }
 }
 
 /// Keeps `path` under a new name and puts `incoming` in its place. After a failure every file is where it was.
@@ -735,6 +741,15 @@ mod tests {
         assert_eq!(wishes(&path), ["Old", "New"]);
         let left: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert!(left.iter().all(|n| !n.to_string_lossy().contains("restoring")), "{left:?}");
+    }
+
+    #[test]
+    fn data_that_stays_outside_the_one_file_is_an_error() {
+        let conn = Connection::open(folder().join("tasksteady.db")).unwrap();
+        conn.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE a(b);").unwrap();
+        assert!(into_one_file(&conn).is_ok());
+        // SQLite keeps the mode of a database in memory, and says so without an error.
+        assert!(into_one_file(&open_memory().conn).is_err());
     }
 
     #[test]

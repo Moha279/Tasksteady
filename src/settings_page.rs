@@ -1,16 +1,16 @@
 //! The Settings page.
 
 use crate::app::{App, on};
-use crate::main_window::Main;
+use crate::main_window::{Main, sync};
 use crate::view::{self, Check, Quick};
 use crate::{Act, Data, win};
-use slint::{Global, ModelRc, VecModel};
+use slint::Global;
 use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::rc::Rc;
 use tasksteady::focus::Phase;
 use tasksteady::{db, settings};
-use tasksteady::shortcut::Keys;
+use tasksteady::shortcut::{Keys, Pressed};
 use tasksteady::update::{self, Version};
 
 const SOURCE: &str = "https://github.com/Moha279/Tasksteady";
@@ -27,7 +27,7 @@ impl App {
         self.show_keys(&data);
         data.set_sound(settings::flag(&self.db, "sound")? != Some(false));
         let copies = db::copy_list(&self.db_path).into_iter().map(|(day, at)| view::copy_row(day, at, self.day.get()));
-        data.set_copies(ModelRc::new(VecModel::from_iter(copies)));
+        sync(&main.copies, copies.collect());
         data.set_update_check(settings::flag(&self.db, "update_check")? == Some(true));
         data.set_update_running(self.update.get() == Check::Running);
         data.set_update_text(view::check_text(self.update.get(), self.day.get()).into());
@@ -47,12 +47,14 @@ impl App {
             app.start_hotkey();
         });
         on!(self, act, on_wait_for_keys, |app, on| app.wait_for_keys(on));
-        on!(self, act, on_keys_pressed, |app| app.keys_pressed());
+        on!(self, act, on_keys_pressed, |app| app.keys_pressed(&win::pressed()));
         on!(self, act, on_open_folder, |app| {
             let file = std::path::absolute(&app.db_path).unwrap_or_else(|_| app.db_path.clone());
             app.open_outside(file.parent().unwrap_or(&file).as_os_str());
         });
         on!(self, act, on_copy_now, |app| {
+            // The computer may have slept through 04:00, and the copy of the day before has to stay.
+            app.check_day();
             if app.check(db::copy_now(&app.db, &app.db_path, app.day.get())).is_some() {
                 app.say("Copied. The newest copy is from now.");
             }
@@ -110,13 +112,7 @@ impl App {
         if self.update.get() == Check::Running {
             return;
         }
-        let (db, today) = (&self.db, self.day.get());
-        let last = || Ok::<_, rusqlite::Error>(settings::get(db, "update_day")?.and_then(|day| day.parse().ok()));
-        let due = || Ok::<_, rusqlite::Error>(update::is_due(settings::flag(db, "update_check")?, last()?, today));
-        // Stored first, so a check without an answer is not repeated all day.
-        if !(asked || self.check(due()) == Some(true))
-            || self.check(settings::set(db, "update_day", &today.to_string())).is_none()
-        {
+        if self.check(update::may_look(&self.db, asked, self.day.get())) != Some(true) {
             return;
         }
         self.update.set(Check::Running);
@@ -194,11 +190,11 @@ impl App {
         }
     }
 
-    fn keys_pressed(self: &Rc<Self>) {
+    fn keys_pressed(self: &Rc<Self>, pressed: &Pressed) {
         if !self.keys_state.get().waits() {
             return;
         }
-        let keys = match Keys::from_pressed(&win::pressed()) {
+        let keys = match Keys::from_pressed(pressed) {
             Ok(keys) => keys,
             Err(why) => return self.set_keys_state(Quick::Refused(why)),
         };
@@ -231,5 +227,124 @@ impl App {
         if self.check(settings::flag(&self.db, "sound")).flatten() != Some(false) {
             win::play_done_sound();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::now_ms;
+    use crate::main_window::SETTINGS;
+    use chrono::Days;
+    use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+    use slint::platform::{Platform, WindowAdapter};
+    use slint::{Model, PlatformError};
+    use tasksteady::focus::Target;
+
+    struct Headless;
+
+    impl Platform for Headless {
+        fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
+            Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
+        }
+    }
+
+    /// The whole app on its Settings page, with data from yesterday and the shortcut off. Its timers never run,
+    /// so nothing reaches the screen or the tray.
+    fn app(name: &str) -> Rc<App> {
+        let dir = std::env::temp_dir().join(format!("tasksteady-app-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("tasksteady.db");
+        let db = db::open(&path, crate::app::today() - Days::new(1)).unwrap();
+        settings::set_flag(&db, "quick_add_on", false).unwrap();
+        slint::platform::set_platform(Box::new(Headless)).unwrap();
+        let app = App::start(db, path).unwrap();
+        app.place.tab.set(SETTINGS);
+        app.open_main();
+        app
+    }
+
+    /// Something of the page that is open.
+    fn page<T>(app: &App, read: impl FnOnce(Data, Act) -> T) -> T {
+        let main = app.main.borrow();
+        let window = &main.as_ref().unwrap().window;
+        read(Data::get(window), Act::get(window))
+    }
+
+    #[test]
+    fn a_copy_after_a_night_asleep_belongs_to_the_new_day() {
+        let app = app("copy");
+        let before = app.day.get() - Days::new(1);
+        app.day.set(before);
+        let old = db::copy_list(&app.db_path);
+        page(&app, |_, act| act.invoke_copy_now());
+        let copies = db::copy_list(&app.db_path);
+        assert_eq!(copies.iter().map(|copy| copy.0).collect::<Vec<_>>(), [app.day.get(), before]);
+        assert_eq!(copies[1..], old, "not written again");
+    }
+
+    #[test]
+    fn a_refresh_leaves_the_same_copies_alone() {
+        let app = app("same");
+        let copies = || page(&app, |data, _| data.get_copies());
+        let shown = copies();
+        assert_eq!(shown.row_count(), 1);
+        app.refresh_main();
+        assert!(copies() == shown, "new rows would lose the keyboard");
+        app.check(db::copy_now(&app.db, &app.db_path, app.day.get()));
+        app.refresh_main();
+        assert_eq!(copies().row_count(), 2);
+    }
+
+    #[test]
+    fn going_back_waits_for_the_session_to_end() {
+        let app = app("back");
+        let refused = |phase| {
+            assert!(app.timer.borrow().phase() == phase);
+            app.say("");
+            app.go_back("2027-02-10");
+            assert_eq!(page(&app, |data, _| data.get_message()), "Stop the running session first.", "{phase:?}");
+        };
+        app.timer.borrow_mut().start(Target::plain(), now_ms());
+        refused(Phase::Running);
+        app.timer.borrow_mut().pause(now_ms());
+        refused(Phase::Paused);
+        app.timer.borrow_mut().finish(now_ms());
+        app.timer.borrow_mut().start_break(now_ms());
+        refused(Phase::Break);
+    }
+
+    #[test]
+    fn new_keys_are_kept_only_if_they_can_be_used() {
+        let app = app("keys");
+        let keys = |key| Keys { alt: true, key };
+        // F7 to F9. The tests in win.rs use F10 and F11.
+        let (old, taken, new) = (keys(0x76), keys(0x77), keys(0x78));
+        let press = |keys: Keys, shift| {
+            app.wait_for_keys(true);
+            app.keys_pressed(&Pressed { shift, ctrl: false, alt: true, win: false, key: Some(keys.key) });
+        };
+        let stored = || settings::get(&app.db, "quick_add_keys").unwrap();
+        app.keys.set(old);
+        settings::set_flag(&app.db, "quick_add_on", true).unwrap();
+        app.start_hotkey();
+        assert!(app.keys_state.get() == Quick::Ours);
+
+        press(new, false);
+        assert!(matches!(app.keys_state.get(), Quick::Refused(_)));
+        assert!((app.keys.get(), stored()) == (old, None));
+
+        let other = win::Hotkey::start(|| {});
+        assert!(other.set(Some(taken)));
+        press(taken, true);
+        assert!(app.keys_state.get() == Quick::InUse(taken));
+        assert!((app.keys.get(), stored()) == (old, None));
+        assert!(!other.set(Some(old)), "the old keys still work");
+
+        press(new, true);
+        assert!(app.keys_state.get() == Quick::Ours);
+        assert!((app.keys.get(), stored()) == (new, Some(new.to_string())));
+        assert!(other.set(Some(old)), "the old keys are free");
+        app.hotkey.set(None);
     }
 }
