@@ -44,7 +44,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let name = db::instance_name(&path);
     if !win::claim_single_instance(&name, || app::App::from_thread(|app| app.open_main())) {
         if back.is_some() {
-            win::tell("Tasksteady was opened again in the meantime. Nothing was changed. You can choose the day again.");
+            win::tell("Tasksteady was opened again before the backup was restored. Nothing was changed. Please try again.");
         }
         return Ok(());
     }
@@ -54,9 +54,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let back = back.and_then(|(day, _)| {
         let copy = db::copy_list(&path).into_iter().find(|copy| copy.0 == day);
         match db::go_back(&path, day) {
-            Ok(()) => copy.map(|(day, written)| format!("Back to {}.", view::copy_row(day, written, app::today()).text)),
+            Ok(()) => copy.map(|(day, written)| format!("Restored to {}.", view::copy_row(day, written, app::today()).text)),
             Err(e) => {
-                win::tell(&format!("Tasksteady could not go back to the earlier day, and nothing was lost.\n\n{e}"));
+                win::tell(&format!("Tasksteady could not restore the backup. Nothing was lost.\n\n{e}"));
                 None
             }
         }
@@ -99,26 +99,26 @@ fn open_database(path: &std::path::Path) -> Option<Db> {
             Ok(db) => return Some(db),
             Err(OpenError::Unreadable { newest_copy: Some(copy), detail }) => {
                 let question = format!(
-                    "Your Tasksteady data cannot be read ({detail}).\n\nThe newest copy is:\n{}\n\nUse this copy? \
-                     The unreadable file is kept beside it. Choose No to close Tasksteady and change nothing.",
+                    "Your Tasksteady data cannot be read ({detail}).\n\nThe newest backup is:\n{}\n\nRestore it? \
+                     The unreadable file is kept next to it. Choose No to close Tasksteady without changes.",
                     copy.display()
                 );
                 if !win::ask(&question) {
                     return None;
                 }
                 if let Err(e) = db::restore(path, &copy) {
-                    win::tell(&format!("The copy could not be put back: {e}"));
+                    win::tell(&format!("The backup could not be restored: {e}"));
                     return None;
                 }
             }
             Err(OpenError::Unreadable { newest_copy: None, detail }) => {
-                win::tell(&format!("{} cannot be read ({detail}), and there is no copy yet. Nothing was changed.", path.display()));
+                win::tell(&format!("{} cannot be read ({detail}), and there is no backup yet. Nothing was changed.", path.display()));
                 return None;
             }
             Err(OpenError::Io(e)) => {
                 // A lock or a full disk is not damage, so nothing is replaced. The user learns where the copy is.
                 let copy = db::newest_copy(path, app::today())
-                    .map_or_else(String::new, |copy| format!("\n\nYour newest copy is:\n{}", copy.display()));
+                    .map_or_else(String::new, |copy| format!("\n\nYour newest backup is:\n{}", copy.display()));
                 win::tell(&format!("{} cannot be opened: {e}{copy}", path.display()));
                 return None;
             }

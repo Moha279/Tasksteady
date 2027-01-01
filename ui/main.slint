@@ -63,7 +63,7 @@ export component MainWindow inherits Window {
             HorizontalLayout {
                 x: parent.width - self.width - 14px;
                 width: self.preferred-width;
-                Tab { name: "Settings"; key: 7; dot: Data.update-new != ""; label: self.dot ? "Settings, a new version is here" : "Settings"; }
+                Tab { name: "Settings"; key: 7; dot: Data.update-new != ""; label: self.dot ? "Settings, update available" : "Settings"; }
             }
         }
         Rectangle {

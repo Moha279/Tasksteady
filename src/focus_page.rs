@@ -58,8 +58,8 @@ impl App {
         let figure = |words: &str, value: SharedString| Figure { value, unit: "".into(), words: words.into() };
         let figures = vec![
             figure("Today", open.today),
-            figure("In total", open.total),
-            figure("Days with focus", time.days.to_string().into()),
+            figure("Total", open.total),
+            figure("Focus days", time.days.to_string().into()),
         ];
         data.set_subject_figures(ModelRc::new(VecModel::from(figures)));
         sync(&main.subjects, rows);

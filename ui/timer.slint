@@ -72,7 +72,7 @@ export component TimerWindow inherits Window {
                 y: (parent.height - self.height) / 2;
                 size: 17px;
                 text: root.clock;
-                label: "Change length: 55, 25 or count up. Any other length: Focus page";
+                label: "Switch to 55 min, 25 min or stopwatch. Other times: Focus page";
                 enabled: root.state == TimerState.idle;
                 clicked => { root.cycle-length(); }
             }
@@ -96,7 +96,7 @@ export component TimerWindow inherits Window {
                 }
             }
             if !root.over: VerticalLayout { alignment: center; DarkIcon { icon: Icons.grow; label: "Bigger"; clicked => { root.set-pill(false); } } }
-            if !root.over: VerticalLayout { alignment: center; DarkIcon { icon: Icons.edge; label: "Put away at the top"; clicked => { root.to-edge(); } } }
+            if !root.over: VerticalLayout { alignment: center; DarkIcon { icon: Icons.edge; label: "Minimize to the top"; clicked => { root.to-edge(); } } }
             VerticalLayout { alignment: center; DarkIcon { icon: Icons.close; label: "Close. The timer keeps running"; clicked => { root.put-out(); } } }
         }
         if !root.pill: VerticalLayout {
@@ -110,7 +110,7 @@ export component TimerWindow inherits Window {
                 Clock {
                     size: 30px;
                     text: root.clock;
-                    label: "Change length: 55, 25 or count up. Any other length: Focus page";
+                    label: "Switch to 55 min, 25 min or stopwatch. Other times: Focus page";
                     enabled: root.state == TimerState.idle;
                     clicked => { root.cycle-length(); }
                 }
@@ -137,7 +137,7 @@ export component TimerWindow inherits Window {
                     clicked => { root.slider-open = !root.slider-open; }
                 }
                 if !root.over: DarkIcon { icon: Icons.pill; label: "Smaller"; clicked => { root.slider-open = false; root.set-pill(true); } }
-                if !root.over: DarkIcon { icon: Icons.edge; label: "Put away at the top"; clicked => { root.slider-open = false; root.to-edge(); } }
+                if !root.over: DarkIcon { icon: Icons.edge; label: "Minimize to the top"; clicked => { root.slider-open = false; root.to-edge(); } }
                 DarkIcon { icon: Icons.close; label: "Close. The timer keeps running"; clicked => { root.put-out(); } }
             }
             HorizontalLayout {
@@ -188,7 +188,7 @@ export component EdgeWindow inherits Window {
         width: 100%;
         height: 100%;
         radius: 0px;
-        label: root.kind == LineKind.timer ? "Show the timer" : root.kind == LineKind.tasks ? "Show the tasks" : "Show the note";
+        label: root.kind == LineKind.timer ? "Show timer" : root.kind == LineKind.tasks ? "Show tasks" : "Show note";
         changed hover => { Tips.over(self.hover ? self.label : ""); }
         clicked => { root.open(); }
         if root.kind == LineKind.timer: Rectangle { x: 0; width: parent.width * clamp(root.progress, 0, 1); background: Theme.ink; }

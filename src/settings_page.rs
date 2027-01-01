@@ -56,7 +56,7 @@ impl App {
             // The computer may have slept through 04:00, and the copy of the day before has to stay.
             app.check_day();
             if app.check(db::copy_now(&app.db, &app.db_path, app.day.get())).is_some() {
-                app.say("Copied. The newest copy is from now.");
+                app.say("Backup saved");
             }
             app.refresh_main();
         });

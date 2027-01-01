@@ -73,7 +73,7 @@ export component PinnedWindow inherits Window {
                     spacing: 2px;
                     cross-axis-alignment: center;
                     Press {
-                        label: "List on screen: " + root.heading;
+                        label: "Pinned list: " + root.heading;
                         height: 28px;
                         width: min(name.preferred-width + 26px, 160px);
                         accessible-expandable: true;
@@ -94,8 +94,8 @@ export component PinnedWindow inherits Window {
                         changed(value, final) => { root.fade(value, final); }
                         clicked => { root.slider-open = !root.slider-open; }
                     }
-                    IconButton { icon: Icons.edge; label: "Put away at the top"; clicked => { root.slider-open = false; root.to-edge(); } }
-                    IconButton { icon: Icons.close; label: "Close the list"; clicked => { root.unpin(); } }
+                    IconButton { icon: Icons.edge; label: "Minimize to the top"; clicked => { root.slider-open = false; root.to-edge(); } }
+                    IconButton { icon: Icons.close; label: "Close list"; clicked => { root.unpin(); } }
                 }
             }
             if root.slider-open: HorizontalLayout {

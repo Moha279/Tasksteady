@@ -35,10 +35,10 @@ impl Keys {
     /// Or why these keys cannot be used.
     pub fn from_pressed(p: &Pressed) -> Result<Keys, &'static str> {
         if p.win {
-            return Err("Windows keeps its own key for itself. Use Ctrl or Alt, with Shift.");
+            return Err("The Windows key is reserved. Use Ctrl or Alt, with Shift.");
         }
         if p.ctrl && p.alt {
-            return Err("Ctrl and Alt together types special characters on many keyboards. Use only one of them.");
+            return Err("Ctrl and Alt together type special characters on many keyboards. Use only one of them.");
         }
         if !p.shift || !(p.ctrl || p.alt) {
             return Err("Hold Shift and Ctrl, or Shift and Alt, so typing and copying keep working.");
@@ -90,8 +90,8 @@ mod tests {
     fn refused_combinations_say_why() {
         let why = |held, key| Keys::from_pressed(&pressed(held, key)).unwrap_err();
         let a = Some(b'A');
-        assert_eq!(why("WCS", a), "Windows keeps its own key for itself. Use Ctrl or Alt, with Shift.");
-        assert_eq!(why("CAS", a), "Ctrl and Alt together types special characters on many keyboards. Use only one of them.");
+        assert_eq!(why("WCS", a), "The Windows key is reserved. Use Ctrl or Alt, with Shift.");
+        assert_eq!(why("CAS", a), "Ctrl and Alt together type special characters on many keyboards. Use only one of them.");
         for held in ["C", "S", "A", ""] {
             assert_eq!(why(held, a), "Hold Shift and Ctrl, or Shift and Alt, so typing and copying keep working.");
         }

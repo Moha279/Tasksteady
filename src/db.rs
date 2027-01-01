@@ -277,7 +277,7 @@ fn make_ready(copy: &Path, incoming: &Path, answer: Option<String>) -> std::io::
         }
         // SQLite takes an empty file for a new database.
         if conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? == 0 {
-            return Err(refused("The copy is empty."));
+            return Err(refused("The backup is empty."));
         }
         let conn = prepare(conn)?.conn;
         conn.execute("DELETE FROM setting WHERE key = 'update_check'", [])?;
@@ -293,7 +293,7 @@ fn make_ready(copy: &Path, incoming: &Path, answer: Option<String>) -> std::io::
 fn into_one_file(conn: &Connection) -> Result<()> {
     // SQLite answers with the mode now in force. In any other, data could be left in the -wal file.
     let mode: String = conn.query_row("PRAGMA journal_mode=DELETE", [], |r| r.get(0))?;
-    if mode == "delete" { Ok(()) } else { Err(refused("The copy could not be written into one file.")) }
+    if mode == "delete" { Ok(()) } else { Err(refused("The backup could not be written into one file.")) }
 }
 
 /// Keeps `path` under a new name and puts `incoming` in its place. After a failure every file is where it was.

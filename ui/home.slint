@@ -96,7 +96,7 @@ export component Home inherits VerticalLayout {
             padding-right: 12px;
             spacing: 10px;
             cross-axis-alignment: center;
-            Text { text: "Look for new versions once a day? Tasksteady asks GitHub for the version number and sends nothing about your data."; color: Theme.ink; font-size: 13.5px; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; min-width: 40px; }
+            Text { text: "Check for updates once a day? Tasksteady asks GitHub for the newest version number. Nothing about you is sent."; color: Theme.ink; font-size: 13.5px; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; min-width: 40px; }
             Button { text: "Yes"; main: true; clicked => { Act.set-update-check(true); } }
             Button { text: "No"; clicked => { Act.set-update-check(false); } }
         }
@@ -128,7 +128,7 @@ export component Home inherits VerticalLayout {
                     Label { text: Data.steady-words; horizontal-stretch: 1; min-width: 40px; }
                 }
                 Steady { vertical-stretch: 1; min-height: 120px; }
-                Small { text: Data.month ? "Line: average of the last 7 days. Dots: single days. The open one is today." : "One point per day. The open point is today."; }
+                Small { text: Data.month ? "Line: 7-day average. Dots: single days. The hollow dot is today." : "One dot per day. The hollow dot is today."; }
             }
         }
         VerticalLayout {
@@ -148,7 +148,7 @@ export component Home inherits VerticalLayout {
                     if Data.plan-more != "": Label { text: Data.plan-more; font-weight: 700; overflow: clip; }
                     Label { text: Data.plan-words; horizontal-stretch: 1; min-width: 40px; }
                 }
-                if Data.plan.length == 0: Nothing { text: "Star a task or add a routine, and it shows here."; vertical-stretch: 1; }
+                if Data.plan.length == 0: Nothing { text: "Star a task or add a routine to see it here."; vertical-stretch: 1; }
                 // Only whole rows show; the others scroll.
                 if Data.plan.length > 0: Rectangle { vertical-stretch: 1; ListView {
                     y: 0;

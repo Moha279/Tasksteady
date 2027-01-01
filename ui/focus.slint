@@ -60,7 +60,7 @@ component Clock inherits Rectangle {
                 height: root.height * 0.23;
                 width: digits.preferred-width + 12px;
                 enabled: Data.timer == TimerState.idle && !Data.stopwatch;
-                label: "Change the times. " + Data.clock;
+                label: "Change times. " + Data.clock;
                 clicked => { root.open-settings(); }
                 digits := Text { text: Data.clock; color: Theme.ink; font-family: Theme.number-font; font-size: root.height * 0.21; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
             }
@@ -105,7 +105,7 @@ component Settings inherits Rectangle {
         padding-left: 10px;
         padding-right: 8px;
         if !Data.stopwatch: Line {
-            text: "Focus, min";
+            text: "Focus (min)";
             opacity: root.locked ? 0.5 : 1;
             for minutes in [25, 45, 55]: Choice {
                 enabled: !root.locked;
@@ -114,26 +114,26 @@ component Settings inherits Rectangle {
                 on: Data.length == minutes;
                 clicked => { Data.length-text = minutes; }
             }
-            if !root.locked: Field { width: 52px; height: 28px; label: "Minutes to focus, up to 180"; kind: number; text <=> Data.length-text; changed text => { Act.set-length(self.text); } accepted => { root.started(); Act.play-pause(); } }
+            if !root.locked: Field { width: 52px; height: 28px; label: "Focus minutes, up to 180"; kind: number; text <=> Data.length-text; changed text => { Act.set-length(self.text); } accepted => { root.started(); Act.play-pause(); } }
             if root.locked: Label { width: 52px; text: Data.length; horizontal-alignment: center; }
         }
         Line {
             property <bool> locked: Data.timer == TimerState.break;
-            text: "Break, min";
+            text: "Break (min)";
             opacity: self.locked ? 0.5 : 1;
             for minutes in [0, 5, 10, 15]: Choice {
                 enabled: Data.timer != TimerState.break;
                 text: minutes == 0 ? "Off" : minutes;
-                label: minutes == 0 ? "No break" : minutes + " minutes of break";
+                label: minutes == 0 ? "No break" : minutes + " minute break";
                 on: Data.rest == minutes;
                 clicked => { Data.rest-text = minutes; }
             }
-            if !self.locked: Field { width: 52px; height: 28px; label: "Minutes of break, up to 60"; kind: number; text <=> Data.rest-text; changed text => { Act.set-rest(self.text); } }
+            if !self.locked: Field { width: 52px; height: 28px; label: "Break minutes, up to 60"; kind: number; text <=> Data.rest-text; changed text => { Act.set-rest(self.text); } }
             if self.locked: Label { width: 52px; text: Data.rest; horizontal-alignment: center; }
         }
         Line {
-            text: "Break starts";
-            Switch { width: 186px; size: 24px; options: ["When I click", "By itself"]; picked: Data.rest-auto ? 1 : 0; opacity: Data.rest > 0 ? 1 : 0.5; chosen(i) => { Act.set-rest-auto(i == 1); } }
+            text: "Break start";
+            Switch { width: 130px; size: 24px; options: ["Manual", "Auto"]; picked: Data.rest-auto ? 1 : 0; opacity: Data.rest > 0 ? 1 : 0.5; chosen(i) => { Act.set-rest-auto(i == 1); } }
         }
     }
 }
@@ -157,7 +157,7 @@ component SessionLine inherits VerticalLayout {
                 Label { height: 17px; text: root.entry.minutes; font-size: 13.5px; font-family: Theme.number-font; overflow: clip; }
                 Small { height: 15px; text: root.entry.at; font-size: 12px; font-family: Theme.number-font; }
             }
-            subject := Select { height: 28px; list-width: 250px; plain: true; what: "This session was for"; options: Data.focus-on; reports-only: true; picked: root.entry.pick; chosen(i) => { Act.assign(root.entry.id, i); } }
+            subject := Select { height: 28px; list-width: 250px; plain: true; what: "Focused on"; options: Data.focus-on; reports-only: true; picked: root.entry.pick; chosen(i) => { Act.assign(root.entry.id, i); } }
             memo := IconButton {
                 icon: Icons.memo;
                 tint: root.open || root.note != "" ? Theme.kept : Theme.soft;
@@ -310,7 +310,7 @@ export component Focus inherits HorizontalLayout {
                 changed moves => { self.content-y = Keyboard.follow(self.absolute-position, self.width, self.height, self.content-y, self.content-height); }
                 for row in Data.subjects: HorizontalLayout { padding-right: 8px; Subject { entry: row; } }
             }
-            if Data.subjects.length == 1: Nothing { text: "A subject is one of your lists, for example Math. Add one to see the hours you put into it."; }
+            if Data.subjects.length == 1: Nothing { text: "A subject is one of your lists, for example Math. Add one to see the hours you spend on it."; }
         }
         Panel {
             heading: Data.subject-title;
@@ -337,9 +337,9 @@ export component Focus inherits HorizontalLayout {
                 spacing: 4px;
                 cross-axis-alignment: center;
                 Small { text: Data.subject-total; horizontal-stretch: 1; }
-                IconButton { icon: Icons.back; label: "Week before"; enabled: Data.earlier-week; opacity: Data.earlier-week ? 1 : 0.3; clicked => { Act.turn-week(1); } }
+                IconButton { icon: Icons.back; label: "Previous week"; enabled: Data.earlier-week; opacity: Data.earlier-week ? 1 : 0.3; clicked => { Act.turn-week(1); } }
                 Small { text: Data.subject-week; width: 170px; horizontal-alignment: center; }
-                IconButton { icon: Icons.next; label: "Week after"; enabled: Data.later-week; opacity: Data.later-week ? 1 : 0.3; clicked => { Act.turn-week(-1); } }
+                IconButton { icon: Icons.next; label: "Next week"; enabled: Data.later-week; opacity: Data.later-week ? 1 : 0.3; clicked => { Act.turn-week(-1); } }
             }
             Bars { bars: Data.subject-bars; numbers: true; vertical-stretch: 1; }
         }

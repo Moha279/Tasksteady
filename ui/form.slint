@@ -43,7 +43,7 @@ export component FormDialog inherits Rectangle {
                 Label { text: Form.heading; font-size: 18px; font-weight: 600; }
 
                 if root.named: Question {
-                    text: Form.kind == FormKind.routine ? "What do you want to do?" : Form.kind == FormKind.book ? "Title" : Form.kind == FormKind.task ? "Task" : Form.kind == FormKind.wish ? "Wish" : Form.kind == FormKind.list ? "Name" : "Goal";
+                    text: Form.kind == FormKind.routine ? "Routine" : Form.kind == FormKind.book ? "Title" : Form.kind == FormKind.task ? "Task" : Form.kind == FormKind.wish ? "Wish" : Form.kind == FormKind.list ? "Name" : "Goal";
                     Field {
                         label: parent.text;
                         text <=> Form.name;
@@ -91,13 +91,13 @@ export component FormDialog inherits Rectangle {
                     Select { what: "List"; options: Form.lists; picked <=> Form.list; }
                 }
                 if Form.kind == FormKind.task: Question {
-                    text: "Due date, if it has one";
+                    text: "Due date";
                     HorizontalLayout {
                         spacing: 6px;
                         cross-axis-alignment: center;
                         Button { text: "Today"; clicked => { Form.due-in(0); } }
                         Button { text: "Tomorrow"; clicked => { Form.due-in(1); } }
-                        Button { text: "Pick a day"; clicked => { calendar.show(); } }
+                        Button { text: "Choose a day"; clicked => { calendar.show(); } }
                         Label {
                             text: Form.has-due ? Form.date-text(Form.due) : "No date";
                             color: Form.has-due ? Theme.ink : Theme.soft;
@@ -108,16 +108,16 @@ export component FormDialog inherits Rectangle {
                     }
                 }
                 if Form.kind == FormKind.task: Question {
-                    text: "Helps this goal";
+                    text: "Goal";
                     Select { what: "Goal"; options: Form.goals; picked <=> Form.goal; }
                 }
 
                 if Form.kind == FormKind.routine: Question {
-                    text: "When";
+                    text: "Time of day";
                     Options { options: ["Morning", "Day", "Evening"]; picked <=> Form.part; }
                 }
                 if Form.kind == FormKind.routine: Question {
-                    text: "Which days";
+                    text: "Days";
                     HorizontalLayout {
                         spacing: 6px;
                         for on[i] in Form.days: Press {
@@ -137,42 +137,42 @@ export component FormDialog inherits Rectangle {
                     }
                 }
                 if Form.kind == FormKind.routine: Question {
-                    text: "How do you measure it?";
-                    Options { options: ["Just tick it off", "Minutes", "Pages"]; picked <=> Form.measure; }
+                    text: "Track by";
+                    Options { options: ["Checkbox", "Minutes", "Pages"]; picked <=> Form.measure; }
                 }
                 if Form.kind == FormKind.routine && Form.measure > 0: Question {
-                    text: Form.measure == 1 ? "How many minutes each day?" : "How many pages each day?";
+                    text: Form.measure == 1 ? "Minutes per day" : "Pages per day";
                     Field { label: parent.text; text <=> Form.amount; kind: number; accepted => { Form.save(); } }
                 }
                 if Form.kind == FormKind.routine && Form.measure == 1: Question {
-                    text: "Also count focus time on tasks from this list";
+                    text: "Also count focus time from this list";
                     Select { what: "List"; options: Form.lists; picked <=> Form.list; }
                 }
                 if (Form.kind == FormKind.routine && Form.measure == 2) || Form.kind == FormKind.goal: Question {
-                    text: Form.kind == FormKind.goal ? "Measure it by" : "Which book";
+                    text: Form.kind == FormKind.goal ? "Track by" : "Book";
                     Select { what: "Book"; options: Form.books; picked <=> Form.book; }
                 }
 
                 if Form.kind == FormKind.book: Question {
-                    text: "Pages in total";
+                    text: "Total pages";
                     Field { label: parent.text; text <=> Form.total; kind: number; accepted => { Form.save(); } }
                 }
                 if Form.kind == FormKind.book: Question {
-                    text: "I am on page";
+                    text: "Current page";
                     Field { label: parent.text; text <=> Form.page; kind: number; accepted => { Form.save(); } }
                 }
                 if Form.kind == FormKind.book && Form.id == 0: Question {
-                    text: "Pages per day. Fill this in to get a daily routine.";
+                    text: "Pages per day (adds a daily routine)";
                     Field { label: parent.text; text <=> Form.per-day; hint: "Optional"; kind: number; accepted => { Form.save(); } }
                 }
 
                 if Form.kind == FormKind.goal && Form.id == 0: Question {
-                    text: "For which time";
+                    text: "Period";
                     Select { what: "Time"; options: Form.quarters; picked <=> Form.quarter; }
                 }
 
                 if Form.kind == FormKind.log-pages: Question {
-                    text: "How many pages did you read?";
+                    text: "Number of pages";
                     Field { label: parent.text; text <=> Form.amount; kind: number; accepted => { Form.save(); } first: true; }
                 }
 
@@ -189,7 +189,7 @@ export component FormDialog inherits Rectangle {
                     padding-top: 4px;
                     cross-axis-alignment: center;
                     if Form.id != 0: LinkButton {
-                        text: root.sure ? "Click again to delete for good" : "Delete";
+                        text: root.sure ? "Click again to delete forever" : "Delete";
                         tint: Theme.late;
                         clicked => {
                             // Tasks go to the trash. Everything else is gone, so it asks once more.
