@@ -127,6 +127,7 @@ pub fn open(path: &Path, today: Day) -> Result<Db, OpenError> {
 /// The copy to offer when the data cannot be read. One from a day the clock had wrong comes last.
 pub fn newest_copy(path: &Path, today: Day) -> Option<PathBuf> {
     let mut all = copies(path);
+    all.retain(|copy| fs::metadata(copy).is_ok_and(|file| file.len() > 0));
     let limit = copy_path(path, today);
     let past = all.iter().rposition(|p| *p <= limit);
     past.map(|i| all.swap_remove(i)).or_else(|| all.pop())
@@ -274,6 +275,10 @@ fn make_ready(copy: &Path, incoming: &Path, answer: Option<String>) -> std::io::
         if check != "ok" {
             return Err(refused(&check));
         }
+        // SQLite takes an empty file for a new database.
+        if conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? == 0 {
+            return Err(refused("The copy is empty."));
+        }
         let conn = prepare(conn)?.conn;
         conn.execute("DELETE FROM setting WHERE key = 'update_check'", [])?;
         if let Some(answer) = answer {
@@ -302,10 +307,18 @@ fn swap(path: &Path, incoming: &Path, aside: &str) -> std::io::Result<()> {
     });
     result = result.and_then(|()| fs::rename(incoming, path));
     if let Err(why) = &result {
-        for (from, to) in moved.iter().rev() {
-            if let Err(e) = fs::rename(to, from) {
-                return Err(std::io::Error::other(format!("{why}\nYour data is now in {} ({e})", to.display())));
-            }
+        put_back(&moved).map_err(|e| std::io::Error::other(format!("{why}\n{e}")))?;
+    }
+    result
+}
+
+/// Moves files back from their second name to their first. One that fails does not stop the others.
+fn put_back(moved: &[(PathBuf, PathBuf)]) -> std::io::Result<()> {
+    let mut result = Ok(());
+    for (from, to) in moved.iter().rev() {
+        // SQLite makes the -shm file again.
+        if let Err(e) = fs::rename(to, from) && !to.to_string_lossy().ends_with("-shm") {
+            result = result.and(Err(std::io::Error::other(format!("Your data is now in {} ({e})", to.display()))));
         }
     }
     result
@@ -716,6 +729,9 @@ mod tests {
         fs::write(dir.join("backups/tasksteady-2027-02-10.db"), b"not a database").unwrap();
         assert!(go_back(&path, day(10)).is_err());
         assert!(go_back(&path, day(9)).is_err(), "there is no copy of that day");
+        // SQLite takes an empty file for a new database, and the app would open empty.
+        fs::write(dir.join("backups/tasksteady-2027-02-10.db"), b"").unwrap();
+        assert!(go_back(&path, day(10)).is_err());
         assert_eq!(wishes(&path), ["Old", "New"]);
         let left: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert!(left.iter().all(|n| !n.to_string_lossy().contains("restoring")), "{left:?}");
@@ -758,6 +774,31 @@ mod tests {
         assert_eq!(version_of(&path), VERSION);
         drop(open(&path, day(12)).unwrap());
         assert_eq!(wishes(&dir.join("backups/tasksteady-2027-02-12.db")), ["Old", "New"]);
+    }
+
+    #[test]
+    fn an_empty_copy_is_not_offered_for_repair() {
+        let dir = folder();
+        let path = two_days(&dir);
+        fs::write(dir.join("backups/tasksteady-2027-02-11.db"), b"").unwrap();
+        assert_eq!(newest_copy(&path, day(12)), Some(dir.join("backups/tasksteady-2027-02-10.db")));
+        assert!(restore(&path, &dir.join("backups/tasksteady-2027-02-11.db")).is_err());
+        assert_eq!(wishes(&path), ["Old", "New"]);
+    }
+
+    #[test]
+    fn one_file_that_cannot_move_back_does_not_keep_the_others_away() {
+        let dir = folder();
+        let pair = |name: &str| (dir.join(name), dir.join(format!("kept-{name}")));
+        for name in ["a.db", "a.db-wal"] {
+            fs::write(pair(name).1, name).unwrap();
+        }
+        // The -shm file is gone. It holds nothing that SQLite cannot make again.
+        assert!(put_back(&[pair("a.db-wal"), pair("a.db-shm"), pair("a.db")]).is_ok());
+        assert_eq!(fs::read(dir.join("a.db")).unwrap(), b"a.db");
+        assert_eq!(fs::read(dir.join("a.db-wal")).unwrap(), b"a.db-wal");
+        let error = put_back(&[pair("b.db-wal"), pair("b.db")]).unwrap_err();
+        assert!(error.to_string().contains("kept-b.db"), "{error}");
     }
 
     #[test]

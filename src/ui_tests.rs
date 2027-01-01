@@ -1015,3 +1015,29 @@ fn a_waiting_version_shows_a_dot_and_two_buttons() {
     screen.point_at(5.0, 695.0);
     assert!(dot() > 30);
 }
+
+#[test]
+fn settings_fits_the_smallest_window() {
+    let screen = Screen::open(7, 0);
+    let data = Data::get(&screen.main);
+    data.set_settings_part(1);
+    let copy = |d| CopyRow { day: format!("2027-02-{d}").into(), text: format!("{d} February, 08:12").into() };
+    data.set_copies(ModelRc::new(VecModel::from_iter((10..17).map(copy))));
+    data.set_update_new("1.3.0".into());
+    data.set_update_text("Could not check. Look at your connection and try again.".into());
+    let days: Seen<String> = seen!(screen, on_go_back, day);
+    let news: Seen<()> = seen!(screen, on_what_is_new);
+    screen.window.set_size(PhysicalSize::new(900, 600));
+    screen.draw();
+    // "Choose a day", the last of seven days, then down the left side to "Go back".
+    for (x, y) in [(830.0, 263.0), (400.0, 367.0)] {
+        drag(&screen.window, &[(x, y)]);
+        screen.draw();
+    }
+    (430..570).step_by(8).for_each(|y| drag(&screen.window, &[(280.0, y as f32)]));
+    assert_eq!(*days.borrow(), ["2027-02-16"]);
+    data.set_settings_part(2);
+    screen.draw();
+    (200..570).step_by(8).for_each(|y| drag(&screen.window, &[(380.0, y as f32)]));
+    assert_eq!(news.borrow().len(), 1);
+}
