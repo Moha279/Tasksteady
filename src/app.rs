@@ -390,7 +390,9 @@ impl App {
                 }
                 if tick == Tick::TimeUp {
                     self.timer.borrow_mut().rest_by_itself(now);
-                    self.close_eye_break();
+                    if self.eye_break_open() {
+                        self.close_eye_break();
+                    }
                     self.play_sound();
                     if !self.float.state().shown {
                         self.show_timer(true);

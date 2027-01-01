@@ -548,6 +548,28 @@ pub struct Presence {
     pub idle: Duration,
 }
 
+/// A maximized window can also cover its whole screen, but it keeps the style of its title bar.
+fn fills_screen(window: Rect, screen: Rect, style: u32, class: &str) -> bool {
+    let (w, s) = (window, screen);
+    let covers = w.x <= s.x && w.y <= s.y && w.x + w.w >= s.x + s.w && w.y + w.h >= s.y + s.h;
+    covers && style & WS_CAPTION.0 != WS_CAPTION.0 && !["Progman", "WorkerW"].contains(&class)
+}
+
+/// Windows itself reports a full screen only on the main screen.
+fn front_fills_screen() -> bool {
+    unsafe {
+        let h = GetForegroundWindow();
+        let (mut r, mut class) = (RECT::default(), [0u16; 64]);
+        let Some(s) = screen(MonitorFromWindow(h, MONITOR_DEFAULTTOPRIMARY)) else { return false };
+        if GetWindowRect(h, &mut r).is_err() {
+            return false;
+        }
+        let long = GetClassNameW(h, &mut class) as usize;
+        let style = GetWindowLongPtrW(h, GWL_STYLE) as u32;
+        fills_screen(to_rect(r), to_rect(s.rcMonitor), style, &String::from_utf16_lossy(&class[..long]))
+    }
+}
+
 pub fn presence() -> Presence {
     let state = unsafe { SHQueryUserNotificationState() }.ok();
     let mut last = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
@@ -556,7 +578,8 @@ pub fn presence() -> Presence {
     let idle = if known { unsafe { GetTickCount() }.wrapping_sub(last.dwTime) } else { 0 };
     Presence {
         locked: state == Some(QUNS_NOT_PRESENT),
-        full: [QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_PRESENTATION_MODE].map(Some).contains(&state),
+        full: [QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_PRESENTATION_MODE].map(Some).contains(&state)
+            || front_fills_screen(),
         idle: Duration::from_millis(idle as u64),
     }
 }
@@ -699,7 +722,7 @@ pub fn tell(text: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Dark, DarkText, Hotkey, Keys, foreground, presence, quit_event_name, wait_for_end};
+    use super::{Dark, DarkText, Hotkey, Keys, Rect, WS_CAPTION, WS_POPUP, fills_screen, foreground, presence, quit_event_name, wait_for_end};
     use std::path::Path;
     use std::time::Duration;
 
@@ -720,6 +743,19 @@ mod tests {
     fn quit_event_name_is_short_for_deep_paths() {
         let deep = format!(r"C:\{}\tasksteady.exe", "a".repeat(300));
         assert!(quit_event_name(Path::new(&deep)).len() < 45);
+    }
+
+    #[test]
+    fn a_window_without_a_title_bar_over_a_whole_screen_fills_it() {
+        let second = Rect { x: -1360, y: 117, w: 1360, h: 768 };
+        assert!(fills_screen(second, second, WS_POPUP.0, "Chrome_WidgetWin_1"));
+        let maximized = Rect { x: -1368, y: 109, w: 1376, h: 784 };
+        assert!(!fills_screen(maximized, second, WS_CAPTION.0, "Chrome_WidgetWin_1"), "maximized, on a screen without taskbar");
+        let smaller = Rect { h: 720, ..second };
+        assert!(!fills_screen(smaller, second, WS_POPUP.0, "Chrome_WidgetWin_1"));
+        for desktop in ["Progman", "WorkerW"] {
+            assert!(!fills_screen(second, second, WS_POPUP.0, desktop));
+        }
     }
 
     #[test]
