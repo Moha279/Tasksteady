@@ -27,6 +27,7 @@ impl App {
         let (value, words) = view::steady_text(score::mean(&part(from, today)), score::mean(&part(before, from)), names);
         let steady = view::steady(&part(from - Days::new(6), today + Days::new(1)), from, slots, today, month);
         data.set_month(month);
+        data.set_update_ask(tasksteady::settings::flag(db, "update_check")?.is_none());
         data.set_steady_value(value.into());
         data.set_steady_words(words.into());
         data.set_slots(steady.slots);

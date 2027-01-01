@@ -174,6 +174,31 @@ component Files inherits VerticalLayout {
     }
 }
 
+component Updates inherits VerticalLayout {
+    spacing: 10px;
+    SettingRow {
+        title: "Installed version";
+        text: Data.version;
+        Button { text: "Check now"; enabled: !Data.update-running; opacity: self.enabled ? 1 : 0.5; clicked => { Act.check-now(); } }
+    }
+    SettingRow {
+        title: "Check once a day";
+        text: "Asks GitHub for the newest version number. Nothing about you is sent.";
+        Toggle { label: "Check once a day"; checked: Data.update-check; clicked => { Act.set-update-check(!Data.update-check); } }
+    }
+    if Data.update-text != "": Text { text: Data.update-text; color: Theme.ink; font-size: 14px; wrap: word-wrap; accessible-role: text; accessible-label: self.text; }
+    if Data.update-new != "": VerticalLayout {
+        spacing: 10px;
+        Label { text: "Version " + Data.update-new + " is here"; font-size: 15px; font-weight: 700; }
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            Button { text: "Download"; main: true; clicked => { Act.download(); } }
+            Button { text: "What is new"; clicked => { Act.what-is-new(); } }
+        }
+    }
+}
+
 component About inherits VerticalLayout {
     spacing: 10px;
     SettingRow {
@@ -224,6 +249,7 @@ export component Settings inherits HorizontalLayout {
             padding-top: 6px;
             if Data.settings-part == 0: General { }
             if Data.settings-part == 1: Files { }
+            if Data.settings-part == 2: Updates { }
             if Data.settings-part == 3: About { }
         }
     }

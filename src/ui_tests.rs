@@ -964,3 +964,54 @@ fn the_data_part_opens_the_folder_and_copies_but_cannot_go_back_without_copies()
     click_all_over(&screen, 900, 600);
     assert_eq!((folder.borrow().len(), copied.borrow().len(), days.borrow().len()), (1, 1, 0));
 }
+
+#[test]
+fn home_asks_about_updates_until_it_is_answered() {
+    let screen = Screen::open(4, 0);
+    let answers: Seen<bool> = seen!(screen, on_set_update_check, on);
+    click_all_over(&screen, 900, 600);
+    assert!(answers.borrow().is_empty(), "already answered");
+    Data::get(&screen.main).set_update_ask(true);
+    click_all_over(&screen, 900, 600);
+    assert!(answers.borrow().starts_with(&[true, false]), "Yes, and No on its right");
+}
+
+#[test]
+fn the_question_on_home_fits_the_smallest_window() {
+    let screen = Screen::open(4, 0);
+    let data = Data::get(&screen.main);
+    data.set_update_ask(true);
+    data.set_figures(ModelRc::new(VecModel::from(vec![Figure { value: "1".into(), unit: "day".into(), words: "in a row".into() }])));
+    screen.window.set_size(PhysicalSize::new(900, 600));
+    screen.draw();
+    // The first card is petrol. Its lower edge is where the page ends.
+    assert!(screen.petrol((400, 570, 100, 5)) > 400);
+    assert_eq!(screen.petrol((400, 582, 100, 5)), 0);
+}
+
+#[test]
+fn a_waiting_version_shows_a_dot_and_two_buttons() {
+    let screen = Screen::open(7, 0);
+    let data = Data::get(&screen.main);
+    data.set_settings_part(2);
+    let check: Seen<()> = seen!(screen, on_check_now);
+    let download: Seen<()> = seen!(screen, on_download);
+    let news: Seen<()> = seen!(screen, on_what_is_new);
+    let clicks = || {
+        // The two buttons are on the left, below the rows.
+        for x in (260..480).step_by(20) {
+            (180..330).step_by(9).for_each(|y| drag(&screen.window, &[(x as f32, y as f32)]));
+        }
+        click_all_over(&screen, 1000, 700);
+        (check.borrow().len(), download.borrow().len(), news.borrow().len())
+    };
+    // Right above the end of the name.
+    let dot = || screen.petrol((976, 6, 10, 14));
+    assert_eq!(clicks(), (1, 0, 0));
+    screen.point_at(5.0, 695.0);
+    assert_eq!(dot(), 0);
+    data.set_update_new("1.3.0".into());
+    assert_eq!(clicks(), (1, 1, 1));
+    screen.point_at(5.0, 695.0);
+    assert!(dot() > 30);
+}

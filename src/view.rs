@@ -729,6 +729,26 @@ pub fn quick_tray(state: Quick, keys: Keys) -> String {
     }
 }
 
+/// How the last look for a new version went, since the app was started.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Check {
+    /// Not done yet, or the answer is a new version.
+    Nothing,
+    Running,
+    Newest(NaiveDateTime),
+    Failed,
+}
+
+pub fn check_text(check: Check, today: Day) -> String {
+    match check {
+        Check::Nothing => String::new(),
+        Check::Running => "Checking…".into(),
+        Check::Newest(at) if at.date() == today => at.format("You have the newest version. Checked today at %H:%M.").to_string(),
+        Check::Newest(at) => format!("You have the newest version. Checked on {}.", copy_text(at, today)),
+        Check::Failed => "Could not check. Look at your connection and try again.".into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1094,5 +1114,17 @@ mod tests {
         assert_eq!(copy_text(d(2025, 12, 30).and_hms_opt(8, 12, 0).unwrap(), today), "30 December 2025, 08:12");
         // The file was written anew later, for example by a sync tool: only its name is right.
         assert_eq!(copy_row(d(2026, 11, 17), Some(std::time::SystemTime::now()), today).text, "17 November 2026");
+    }
+
+    #[test]
+    fn the_check_says_how_it_went() {
+        let at = Day::from_ymd_opt(2027, 1, 1).unwrap().and_hms_opt(9, 14, 0).unwrap();
+        let today = at.date();
+        assert_eq!(check_text(Check::Nothing, today), "");
+        assert_eq!(check_text(Check::Running, today), "Checking\u{2026}");
+        assert_eq!(check_text(Check::Newest(at), today), "You have the newest version. Checked today at 09:14.");
+        let later = today + Days::new(1);
+        assert_eq!(check_text(Check::Newest(at), later), "You have the newest version. Checked on 1 January, 09:14.");
+        assert_eq!(check_text(Check::Failed, today), "Could not check. Look at your connection and try again.");
     }
 }

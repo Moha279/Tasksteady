@@ -10,3 +10,4 @@ pub mod settings;
 pub mod shortcut;
 pub mod subjects;
 pub mod tasks;
+pub mod update;

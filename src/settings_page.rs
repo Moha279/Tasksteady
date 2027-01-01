@@ -2,7 +2,7 @@
 
 use crate::app::{App, on};
 use crate::main_window::Main;
-use crate::view::{self, Quick};
+use crate::view::{self, Check, Quick};
 use crate::{Act, Data, win};
 use slint::{Global, ModelRc, VecModel};
 use std::ffi::OsStr;
@@ -11,6 +11,7 @@ use std::rc::Rc;
 use tasksteady::focus::Phase;
 use tasksteady::{db, settings};
 use tasksteady::shortcut::Keys;
+use tasksteady::update::{self, Version};
 
 const SOURCE: &str = "https://github.com/Moha279/Tasksteady";
 
@@ -27,7 +28,10 @@ impl App {
         data.set_sound(settings::flag(&self.db, "sound")? != Some(false));
         let copies = db::copy_list(&self.db_path).into_iter().map(|(day, at)| view::copy_row(day, at, self.day.get()));
         data.set_copies(ModelRc::new(VecModel::from_iter(copies)));
-        data.set_version(env!("CARGO_PKG_VERSION").into());
+        data.set_update_check(settings::flag(&self.db, "update_check")? == Some(true));
+        data.set_update_running(self.update.get() == Check::Running);
+        data.set_update_text(view::check_text(self.update.get(), self.day.get()).into());
+        data.set_version(Version::running().to_string().into());
         data.set_licences(licences().is_some());
         Ok(())
     }
@@ -55,6 +59,14 @@ impl App {
             app.refresh_main();
         });
         on!(self, act, on_go_back, |app, day| app.go_back(&day));
+        on!(self, act, on_set_update_check, |app, on| {
+            app.check(settings::set_flag(&app.db, "update_check", on));
+            app.refresh_main();
+            app.look_for_update(false);
+        });
+        on!(self, act, on_check_now, |app| app.look_for_update(true));
+        on!(self, act, on_download, |app| app.open_release(Version::installer));
+        on!(self, act, on_what_is_new, |app| app.open_release(Version::page));
         on!(self, act, on_open_source, |app| app.open_outside(SOURCE.as_ref()));
         on!(self, act, on_open_licences, |app| {
             if let Some(file) = licences() {
@@ -79,6 +91,52 @@ impl App {
             }
             Err(e) => self.say(&format!("Tasksteady could not start again, so nothing was changed: {e}")),
         }
+    }
+
+    // ---- a new version
+
+    pub fn new_version(&self) -> rusqlite::Result<Option<Version>> {
+        Ok(update::waiting(settings::get(&self.db, "update_found")?.as_deref(), Version::running()))
+    }
+
+    fn open_release(self: &Rc<Self>, address: fn(Version) -> String) {
+        if let Some(version) = self.check(self.new_version()).flatten() {
+            self.open_outside(address(version).as_ref());
+        }
+    }
+
+    /// The only place that uses the internet. Without `asked` it runs once a day, and only if the user agreed.
+    pub fn look_for_update(self: &Rc<Self>, asked: bool) {
+        if self.update.get() == Check::Running {
+            return;
+        }
+        let (db, today) = (&self.db, self.day.get());
+        let last = || Ok::<_, rusqlite::Error>(settings::get(db, "update_day")?.and_then(|day| day.parse().ok()));
+        let due = || Ok::<_, rusqlite::Error>(update::is_due(settings::flag(db, "update_check")?, last()?, today));
+        // Stored first, so a check without an answer is not repeated all day.
+        if !(asked || self.check(due()) == Some(true))
+            || self.check(settings::set(db, "update_day", &today.to_string())).is_none()
+        {
+            return;
+        }
+        self.update.set(Check::Running);
+        self.refresh_main();
+        std::thread::spawn(move || {
+            let found = win::redirect_of(update::HOST, update::PATH).ok().and_then(|to| Version::from_location(&to));
+            App::from_thread(move |app| app.update_answered(found, asked));
+        });
+    }
+
+    fn update_answered(self: &Rc<Self>, found: Option<Version>, asked: bool) {
+        self.update.set(match found {
+            Some(version) => {
+                self.check(settings::set(&self.db, "update_found", &version.to_string()));
+                if version > Version::running() { Check::Nothing } else { Check::Newest(chrono::Local::now().naive_local()) }
+            }
+            None if asked => Check::Failed,
+            None => Check::Nothing,
+        });
+        self.refresh_main();
     }
 
     // ---- the quick add shortcut

@@ -3,7 +3,7 @@ use crate::main_window::{Main, Place};
 use crate::note_page::FloatingNote;
 use crate::pinned::Pinned;
 use crate::quickadd::QuickAdd;
-use crate::view::Quick;
+use crate::view::{Check, Quick};
 use crate::{LineKind, TimerState, TimerWindow, Tray, view, win};
 use chrono::{Local, NaiveDateTime, TimeZone};
 use tasksteady::day::{Day, logical_day};
@@ -47,6 +47,7 @@ pub struct App {
     pub hotkey: win::Hotkey,
     pub keys: Cell<Keys>,
     pub keys_state: Cell<Quick>,
+    pub update: Cell<Check>,
     second: Timer,
     pub main: RefCell<Option<Main>>,
     pub place: Place,
@@ -123,6 +124,7 @@ impl App {
             hotkey: win::Hotkey::start(|| App::from_thread(|app| app.hotkey_pressed())),
             keys: Cell::new(keys),
             keys_state: Cell::new(Quick::Off),
+            update: Cell::new(Check::Nothing),
             second: Timer::default(),
             db,
             db_path,
@@ -143,7 +145,7 @@ impl App {
     }
 
     /// Runs `act` on the interface thread. Callable from any thread.
-    pub fn from_thread(act: fn(&Rc<Self>)) {
+    pub fn from_thread(act: impl FnOnce(&Rc<Self>) + Send + 'static) {
         // Fails only while the program starts or ends; then there is nothing to act on.
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(app) = RUNNING.with_borrow(|app| app.upgrade()) {

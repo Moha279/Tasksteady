@@ -100,6 +100,13 @@ export global Data {
     in property <string> quick-words;
     // The words tell about a problem.
     in property <bool> quick-bad;
+    // Home asks whether Tasksteady may look for new versions.
+    in property <bool> update-ask;
+    in property <bool> update-check;
+    in property <bool> update-running;
+    in property <string> update-text;
+    // The new version that can be downloaded, if there is one.
+    in property <string> update-new;
     // Newest first.
     in property <[CopyRow]> copies;
     in property <string> version;
@@ -189,6 +196,10 @@ export global Act {
     callback set-quick-on(on: bool);
     callback wait-for-keys(on: bool);
     callback keys-pressed();
+    callback set-update-check(on: bool);
+    callback check-now();
+    callback download();
+    callback what-is-new();
     callback open-folder();
     callback copy-now();
     callback go-back(day: string);
