@@ -2,7 +2,8 @@
 # Takes a little more than a minute. Uses a temporary data file and stops only the program it started.
 # First: cargo build --release
 # -Pictures <folder> also saves a picture of each situation, as proof that the clicks arrived.
-param([int]$Seconds = 5, [string]$Pictures)
+# -Online also looks for a new version once. Without it, nothing contacts the internet.
+param([int]$Seconds = 5, [string]$Pictures, [switch]$Online)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 $root = Split-Path $PSScriptRoot
@@ -109,10 +110,17 @@ try {
     # Starting it again opens the main window of the running one.
     Start-Process $exe -Wait
     $null = Get-AppWindow 'Tasksteady'
-    foreach ($tab in @('Home', 40), @('Tasks', 186), @('Focus', 253), @('Routines', 332), @('Goals', 411), @('Notes', 481), @('Today', 118)) {
+    foreach ($tab in @('Home', 40), @('Tasks', 186), @('Focus', 253), @('Routines', 332), @('Goals', 411), @('Notes', 481), @('Settings', 950), @('Today', 118)) {
         Send-Click 'Tasksteady' $tab[1] 24
         Measure-App "Timer running, $($tab[0]) open" 25 1
         Save-Picture 'Tasksteady' $tab[0]
+        if ($Online -and $tab[0] -eq 'Settings') {
+            Send-Click 'Tasksteady' 100 165
+            Send-Click 'Tasksteady' 940 137
+            Start-Sleep 2
+            Measure-App 'Timer running, after looking for a new version' 25 1
+            Save-Picture 'Tasksteady' 'Updates'
+        }
         # Floats the first note.
         if ($tab[0] -eq 'Notes') { Send-Click 'Tasksteady' 604 123; $null = Get-AppWindow 'Tasksteady note' }
     }
