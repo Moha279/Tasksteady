@@ -50,7 +50,7 @@ export component Goals inherits HorizontalLayout {
             add: "Add goal";
             add-clicked => { Act.add(FormKind.week-goal, 0); }
             vertical-stretch: 0;
-            if Data.week-goals.length == 0: Nothing { text: "What do you want to reach this week?"; }
+            if Data.week-goals.length == 0: Nothing { text: "What do you want to achieve this week?"; }
             // Shows up to 6 goals; more of them scroll.
             if Data.week-goals.length > 0: ListView {
                 property <int> moves: Keyboard.moves;
@@ -108,8 +108,8 @@ export component Goals inherits HorizontalLayout {
                 HeadMark { }
                 Rectangle { width: 0px; }
                 Label { text: Data.year; font-size: 17px; font-weight: 700; overflow: clip; }
-                IconButton { icon: Icons.back; label: "Earlier year"; enabled: Data.earlier; opacity: Data.earlier ? 1 : 0.3; clicked => { Act.turn-year(-1); } }
-                IconButton { icon: Icons.next; label: "Later year"; enabled: Data.later; opacity: Data.later ? 1 : 0.3; clicked => { Act.turn-year(1); } }
+                IconButton { icon: Icons.back; label: "Previous year"; enabled: Data.earlier; opacity: Data.earlier ? 1 : 0.3; clicked => { Act.turn-year(-1); } }
+                IconButton { icon: Icons.next; label: "Next year"; enabled: Data.later; opacity: Data.later ? 1 : 0.3; clicked => { Act.turn-year(1); } }
                 Rectangle { horizontal-stretch: 1; }
                 Small { text: Data.totals; }
             }

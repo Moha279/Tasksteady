@@ -200,7 +200,7 @@ impl App {
 
     fn tell_copy_failed(&self, why: Option<&str>) {
         if let Some(why) = why {
-            win::alert(format!("Tasksteady could not make today's copy of your data.\n\n{why}"));
+            win::alert(format!("Tasksteady could not make today's backup.\n\n{why}"));
         }
     }
 
@@ -274,7 +274,7 @@ impl App {
                 }
             }
             let text = format!("{} not saved", view::time_text(s.seconds / 60));
-            self.offer(&text, Gone::Session(s, day), "Save it");
+            self.offer(&text, Gone::Session(s, day), "Save");
         }
         self.refresh();
     }
@@ -299,7 +299,7 @@ impl App {
         match self.gone.take().map(|(_, gone)| gone) {
             Some(Gone::Note(note)) => {
                 self.check(notes::put_back(&self.db, &note));
-                self.say("The note is back");
+                self.say("Note restored");
                 self.show_note();
                 self.refresh_main();
             }
@@ -423,7 +423,7 @@ impl App {
             (_, Some(t)) => (&t.title).into(),
             (Phase::Offer, _) => "Time for a break".into(),
             _ => match self.chosen() {
-                t if t.same_as(&Target::plain()) => "Press play to focus".into(),
+                t if t.same_as(&Target::plain()) => "Press Start to focus".into(),
                 t => t.title.into(),
             },
         });

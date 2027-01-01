@@ -24,8 +24,8 @@ export component QuickAddWindow inherits Window {
             padding: 10px;
             line := Field {
                 first: true;
-                label: "New task for Inbox";
-                hint: "Write a task for Inbox. End with !1 to !4 for its priority";
+                label: "New task in Inbox";
+                hint: "Add a task to Inbox. End with !1 to !4 to set the priority";
                 accepted => { root.save(self.text); }
             }
         }

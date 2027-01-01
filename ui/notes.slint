@@ -87,7 +87,7 @@ component NoteText inherits VerticalLayout {
             selection-background-color: Theme.note-ink;
             selection-foreground-color: white;
             accessible-role: text-input;
-            accessible-label: "Text of the note";
+            accessible-label: "Note text";
             edited => { root.save(-1); }
             cursor-position-changed(p) => {
                 self.caret = p.y;
@@ -170,16 +170,16 @@ export component Notes inherits VerticalLayout {
                     padding-right: 6px;
                     cross-axis-alignment: center;
                     Small { text: note.at; horizontal-stretch: 1; color: Theme.note-ink; }
-                    NoteIcon { icon: Icons.copy; label: "Copy the note"; clicked => { words.copy(); Act.note-copied(); } }
+                    NoteIcon { icon: Icons.copy; label: "Copy note"; clicked => { words.copy(); Act.note-copied(); } }
                     NoteIcon {
                         icon: Icons.float;
-                        label: Data.floating-note == note.id ? "Stop floating" : "Float above other apps";
+                        label: Data.floating-note == note.id ? "Unpin" : "Pin on screen";
                         property <bool> on: Data.floating-note == note.id;
                         tint: self.on ? white : Theme.note-ink;
                         background: self.on ? Theme.note-ink : self.hover ? Theme.note-hover : transparent;
                         clicked => { Act.float-note(Data.floating-note == note.id ? 0 : note.id); }
                     }
-                    NoteIcon { icon: Icons.trash; label: "Delete the note"; clicked => { Act.delete-note(note.id); } }
+                    NoteIcon { icon: Icons.trash; label: "Delete note"; clicked => { Act.delete-note(note.id); } }
                 }
                 words := NoteText {
                     vertical-stretch: 1;
@@ -228,7 +228,7 @@ export component NoteWindow inherits Window {
                     padding-right: 6px;
                     cross-axis-alignment: center;
                     Small { text: root.fading ? "Transparency " + root.transparency + "%" : copied.running ? "Copied" : "Note"; color: Theme.note-ink; horizontal-stretch: 1; }
-                    NoteIcon { icon: Icons.copy; label: "Copy the note"; clicked => { words.copy(); copied.running = true; } }
+                    NoteIcon { icon: Icons.copy; label: "Copy note"; clicked => { words.copy(); copied.running = true; } }
                     FadeButton {
                         tint: Theme.note-ink;
                         hover-fill: Theme.note-hover;
@@ -238,8 +238,8 @@ export component NoteWindow inherits Window {
                         changed(value, final) => { root.fade(value, final); }
                         clicked => { root.slider-open = !root.slider-open; }
                     }
-                    NoteIcon { icon: Icons.edge; label: "Put away at the top"; clicked => { root.slider-open = false; root.to-edge(); } }
-                    NoteIcon { icon: Icons.close; label: "Close. The note stays on the Notes page"; clicked => { root.unfloat(); } }
+                    NoteIcon { icon: Icons.edge; label: "Minimize to the top"; clicked => { root.slider-open = false; root.to-edge(); } }
+                    NoteIcon { icon: Icons.close; label: "Close. The note stays in Notes"; clicked => { root.unfloat(); } }
                 }
             }
             if root.slider-open: HorizontalLayout {

@@ -24,7 +24,7 @@ component Cell inherits Rectangle {
     width: 48px;
     background: root.now ? #f1f6f6 : transparent;
     accessible-role: text;
-    accessible-label: Data.days[root.day] + ": " + (root.mark == Mark.kept ? "kept" : root.mark == Mark.missed ? "missed" : root.mark == Mark.planned ? "planned" : root.mark == Mark.open ? "not done yet" : "day off");
+    accessible-label: Data.days[root.day] + ": " + (root.mark == Mark.kept ? "done" : root.mark == Mark.missed ? "missed" : root.mark == Mark.planned ? "planned" : root.mark == Mark.open ? "not done yet" : "day off");
     if root.now && root.line.tick && root.mark != Mark.off: CheckBox {
         checked: root.mark == Mark.kept;
         label: root.line.title + " today";
@@ -93,7 +93,7 @@ export component Routines inherits HorizontalLayout {
         horizontal-stretch: 1;
         add: "Add routine";
         add-clicked => { Act.add(FormKind.routine, 0); }
-        if Data.week.length == 0: Nothing { text: "Add something you want to do every day, like exercise or reading. You will see here which days you kept it."; vertical-stretch: 1; }
+        if Data.week.length == 0: Nothing { text: "Add something you want to do every day, like exercise or reading. You will see here on which days you did it."; vertical-stretch: 1; }
         if Data.week.length > 0: HorizontalLayout {
             height: 24px;
             padding-right: 12px;
@@ -135,7 +135,7 @@ export component Routines inherits HorizontalLayout {
             height: 24px;
             spacing: 18px;
             alignment: start;
-            Key { mark: Mark.kept; text: "Kept"; }
+            Key { mark: Mark.kept; text: "Done"; }
             Key { mark: Mark.missed; text: "Missed"; }
             Key { mark: Mark.planned; text: "Planned"; }
             Key { mark: Mark.off; text: "Empty: day off"; }

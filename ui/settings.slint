@@ -103,7 +103,7 @@ component General inherits VerticalLayout {
     spacing: 10px;
     SettingRow {
         title: "Start with Windows";
-        text: "Opens quietly in the tray";
+        text: "Starts minimized to the tray";
         Toggle { label: "Start with Windows"; checked: Data.autostart; clicked => { Act.set-autostart(!Data.autostart); } }
     }
     SettingRow {
@@ -132,19 +132,19 @@ component Files inherits VerticalLayout {
             Button { text: "Open folder"; clicked => { Act.open-folder(); } }
         }
         SettingRow {
-            title: "Copies";
-            text: "Made every day, the newest seven are kept. Copy now replaces today's copy.";
-            Button { text: "Copy now"; clicked => { Act.copy-now(); } }
+            title: "Backups";
+            text: "Made every day, the newest seven are kept. Back up now replaces today's backup.";
+            Button { text: "Back up now"; clicked => { Act.copy-now(); } }
         }
         SettingRow {
-            title: "Go back";
-            text: Data.copies.length == 0 ? "There is no copy yet." : "Return to how everything was on an earlier day";
+            title: "Restore";
+            text: Data.copies.length == 0 ? "No backup yet" : "Go back to the data of an earlier day";
             if Data.copies.length > 0: Button { text: "Choose a day"; clicked => { root.chosen = { day: "", text: "" }; root.choosing = true; } }
         }
     }
     if root.choosing: VerticalLayout {
         spacing: 8px;
-        Label { height: 22px; text: "Go back to which day?"; font-weight: 600; }
+        Label { height: 22px; text: "Restore which day?"; font-weight: 600; }
         VerticalLayout {
             spacing: 2px;
             for copy in Data.copies: Press {
@@ -160,7 +160,7 @@ component Files inherits VerticalLayout {
         }
         Text {
             min-height: 36px;
-            text: root.chosen.day == "" ? "" : "Everything returns to how it was on " + root.chosen.text + ". What you have now is kept in its own file in the data folder, so nothing is lost. Tasksteady closes and opens again.";
+            text: root.chosen.day == "" ? "" : "Everything goes back to " + root.chosen.text + ". Your current data is kept in its own file in the data folder, so nothing is lost. Tasksteady restarts.";
             color: Theme.soft;
             font-size: 12.5px;
             wrap: word-wrap;
@@ -168,7 +168,7 @@ component Files inherits VerticalLayout {
         HorizontalLayout {
             spacing: 10px;
             alignment: start;
-            Button { text: "Go back"; main: true; enabled: root.chosen.day != ""; opacity: self.enabled ? 1 : 0.5; clicked => { Act.go-back(root.chosen.day); } }
+            Button { text: "Restore"; main: true; enabled: root.chosen.day != ""; opacity: self.enabled ? 1 : 0.5; clicked => { Act.go-back(root.chosen.day); } }
             Button { text: "Cancel"; clicked => { root.choosing = false; } }
         }
     }
@@ -182,19 +182,19 @@ component Updates inherits VerticalLayout {
         Button { text: "Check now"; enabled: !Data.update-running; opacity: self.enabled ? 1 : 0.5; clicked => { Act.check-now(); } }
     }
     SettingRow {
-        title: "Check once a day";
+        title: "Check for updates daily";
         text: "Asks GitHub for the newest version number. Nothing about you is sent.";
-        Toggle { label: "Check once a day"; checked: Data.update-check; clicked => { Act.set-update-check(!Data.update-check); } }
+        Toggle { label: "Check for updates daily"; checked: Data.update-check; clicked => { Act.set-update-check(!Data.update-check); } }
     }
     if Data.update-text != "": Text { text: Data.update-text; color: Theme.ink; font-size: 14px; wrap: word-wrap; accessible-role: text; accessible-label: self.text; }
     if Data.update-new != "": VerticalLayout {
         spacing: 10px;
-        Label { text: "Version " + Data.update-new + " is here"; font-size: 15px; font-weight: 700; }
+        Label { text: "Version " + Data.update-new + " is available"; font-size: 15px; font-weight: 700; }
         HorizontalLayout {
             spacing: 10px;
             alignment: start;
             Button { text: "Download"; main: true; clicked => { Act.download(); } }
-            Button { text: "What is new"; clicked => { Act.what-is-new(); } }
+            Button { text: "What's new"; clicked => { Act.what-is-new(); } }
         }
     }
 }

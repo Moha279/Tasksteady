@@ -851,7 +851,7 @@ fn shortcut_page(on: bool) -> (Screen, Seen<bool>, Seen<()>, (f32, f32)) {
     let data = Data::get(&screen.main);
     data.set_quick_on(on);
     data.set_quick_keys("Ctrl+Shift+Space".into());
-    data.set_quick_words("Write a task from any app. Click the keys to change them.".into());
+    data.set_quick_words("Add a task from any app. Click the keys to change them.".into());
     let (waits, keys) = (Seen::default(), Seen::default());
     let (seen, weak) = (waits.clone(), screen.main.as_weak());
     Act::get(&screen.main).on_wait_for_keys(move |on| {
@@ -1024,12 +1024,12 @@ fn settings_fits_the_smallest_window() {
     let copy = |d| CopyRow { day: format!("2027-02-{d}").into(), text: format!("{d} September 2026, 08:12").into() };
     data.set_copies(ModelRc::new(VecModel::from_iter((10..17).map(copy))));
     data.set_update_new("1.3.0".into());
-    data.set_update_text("Could not check. Look at your connection and try again.".into());
+    data.set_update_text("Could not check for updates. Check your connection and try again.".into());
     let days: Seen<String> = seen!(screen, on_go_back, day);
     let news: Seen<()> = seen!(screen, on_what_is_new);
     screen.window.set_size(PhysicalSize::new(900, 600));
     screen.draw();
-    // "Choose a day", the last of seven days, then down the left side to "Go back".
+    // "Choose a day", the last of seven days, then down the left side to "Restore".
     for (x, y) in [(830.0, 263.0), (400.0, 367.0)] {
         drag(&screen.window, &[(x, y)]);
         screen.draw();

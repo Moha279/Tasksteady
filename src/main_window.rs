@@ -129,9 +129,9 @@ fn position(ids: &[Option<i64>], id: Option<i64>) -> i32 {
 
 fn check_book_pages(id: i64, page: u32, total: u32) -> Option<&'static str> {
     if id == 0 && page >= total {
-        Some("Your page must be lower than the total.")
+        Some("The current page must be lower than the total.")
     } else if page > total {
-        Some("Your page must not be above the total.")
+        Some("The current page cannot be higher than the total.")
     } else {
         None
     }
@@ -262,7 +262,7 @@ impl App {
         data.set_totals(view::totals_line(db, year)?.into());
         data.set_day_line(match picked {
             Some(day) => view::day_line(db, day)?.into(),
-            None => "Each square is a day. Darker means more of its plan was done. Click one to see it.".into(),
+            None => "Each square is a day. Darker means more of the plan was done. Click one for details.".into(),
         });
         let mut rows = Vec::new();
         for (i, model) in main.goals.iter().enumerate() {
@@ -476,7 +476,7 @@ impl App {
 
     fn star(self: &Rc<Self>, id: i64, on: bool) {
         if self.check(tasks::set_star(&self.db, id, on, self.day.get())) == Some(false) {
-            self.say("You already have 3 for today. Unstar one first.");
+            self.say("You already have 3 starred tasks for today. Unstar one first.");
         }
         self.refresh();
     }
@@ -634,7 +634,7 @@ impl App {
                 let mut books = reading::books(db, false)?;
                 books.extend(reading::books(db, true)?.into_iter().filter(|b| Some(b.id) == book_id));
                 let names: Vec<String> = books.iter().map(|b| format!("Pages of {}", b.title)).collect();
-                form.set_books(texts(["Tasks linked to it"].into_iter().chain(names.iter().map(String::as_str))));
+                form.set_books(texts(["Linked tasks"].into_iter().chain(names.iter().map(String::as_str))));
                 choices.books = [None].into_iter().chain(books.iter().map(|b| Some(b.id))).collect();
                 form.set_book(position(&choices.books, book_id));
                 let year = self.place.year.get();
@@ -719,7 +719,7 @@ impl App {
             });
         }
 
-        let Some(title) = clean_title(&form.get_name()) else { return say("Write a name first.") };
+        let Some(title) = clean_title(&form.get_name()) else { return say("Enter a name.") };
         let message = if id == 0 { format!("Added {title}") } else { "Saved".into() };
         match kind {
             FormKind::Task => {
@@ -735,15 +735,15 @@ impl App {
             FormKind::Routine => {
                 let weekdays = form.get_days().iter().enumerate().fold(0, |bits, (i, on)| bits | (on as u8) << i);
                 if weekdays == 0 {
-                    return say("Pick at least one day.");
+                    return say("Choose at least one day.");
                 }
                 let target = number(&form.get_amount()).filter(|n| *n > 0);
                 let kind = match (form.get_measure(), target) {
                     (0, _) => Kind::Tick,
-                    (_, None) => return say("Enter how much each day."),
+                    (_, None) => return say("Enter the amount per day."),
                     (1, Some(target)) => Kind::Minutes { target, list_id: chosen(&choices.lists, form.get_list()) },
                     (_, Some(target)) => match chosen(&choices.books, form.get_book()) {
-                        None => return say("Add the book first, in Routines under Books."),
+                        None => return say("Add the book first, on the Routines page."),
                         book_id => Kind::Pages { target, book_id },
                     },
                 };
@@ -757,7 +757,7 @@ impl App {
                 };
                 let page = form.get_page();
                 let Some(page) = (if page.trim().is_empty() { Some(0) } else { number(&page) }) else {
-                    return say("Enter the page you are on as a number.");
+                    return say("Enter the current page as a number.");
                 };
                 if let Some(error) = check_book_pages(id, page, total) {
                     return say(error);
@@ -877,9 +877,9 @@ mod tests {
     #[test]
     fn book_pages_validation_distinguishes_add_and_edit() {
         assert_eq!(check_book_pages(0, 9, 10), None);
-        assert_eq!(check_book_pages(0, 10, 10), Some("Your page must be lower than the total."));
-        assert_eq!(check_book_pages(0, 11, 10), Some("Your page must be lower than the total."));
+        assert_eq!(check_book_pages(0, 10, 10), Some("The current page must be lower than the total."));
+        assert_eq!(check_book_pages(0, 11, 10), Some("The current page must be lower than the total."));
         assert_eq!(check_book_pages(1, 10, 10), None);
-        assert_eq!(check_book_pages(1, 11, 10), Some("Your page must not be above the total."));
+        assert_eq!(check_book_pages(1, 11, 10), Some("The current page cannot be higher than the total."));
     }
 }

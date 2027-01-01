@@ -603,7 +603,7 @@ pub fn steady_text(now: Option<u32>, before: Option<u32>, month: Option<(&str, &
     match (now, month) {
         (Some(now), None) => (format!("{now}%"), format!("of your plan done this week.{before}")),
         (Some(now), Some((name, _))) => (format!("{now}%"), format!("of your plan done in {name}.{before}")),
-        (None, _) if before.is_empty() => (String::new(), "Your line starts when your first day is over.".into()),
+        (None, _) if before.is_empty() => (String::new(), "Your line starts after your first day.".into()),
         (None, None) => (String::new(), format!("A new week starts.{before}")),
         (None, Some(_)) => (String::new(), format!("A new month starts.{before}")),
     }
@@ -612,7 +612,7 @@ pub fn steady_text(now: Option<u32>, before: Option<u32>, month: Option<(&str, &
 /// The bold words and the rest of the line above the list of today.
 pub fn plan_text(d: &DayScore) -> (String, String) {
     match score::to_good(d) {
-        _ if d.planned == 0 => (String::new(), "Nothing is planned yet.".into()),
+        _ if d.planned == 0 => (String::new(), "Nothing planned yet.".into()),
         0 => ("Today is a good day.".into(), "Well done.".into()),
         more => (format!("{more} more"), "and today is a good day.".into()),
     }
@@ -650,7 +650,7 @@ pub fn figures(db: &Db, all: &[DayScore], today: Day) -> Result<Vec<Figure>> {
         if goals.is_empty() {
             figure("0".into(), "", "No goals for this week yet".into())
         } else {
-            figure(reached.to_string(), &format!("of {}", goals.len()), "goals for this week reached".into())
+            figure(reached.to_string(), &format!("of {}", goals.len()), "weekly goals reached".into())
         },
     ])
 }
@@ -710,9 +710,9 @@ impl Quick {
 pub fn quick_words(state: Quick, keys: Keys) -> (String, bool) {
     match state {
         Quick::Off => ("Off. You can still open quick add from the tray icon.".into(), false),
-        Quick::Ours => ("Write a task from any app. Click the keys to change them.".into(), false),
+        Quick::Ours => ("Add a task from any app. Click the keys to change them.".into(), false),
         Quick::Waiting => {
-            ("Hold Ctrl or Alt, and Shift, then press a letter, Space or F1 to F11. Esc keeps the old one.".into(), false)
+            ("Hold Shift and Ctrl or Alt, then press a letter, Space or F1 to F11. Esc cancels.".into(), false)
         }
         Quick::Refused(why) => (why.into(), true),
         Quick::Taken => (format!("Another app already uses {keys}."), true),
@@ -743,9 +743,9 @@ pub fn check_text(check: Check, today: Day) -> String {
     match check {
         Check::Nothing => String::new(),
         Check::Running => "Checking…".into(),
-        Check::Newest(at) if logical_day(at) == today => at.format("You have the newest version. Checked today at %H:%M.").to_string(),
-        Check::Newest(at) => format!("You have the newest version. Checked on {}.", copy_text(at, today)),
-        Check::Failed => "Could not check. Look at your connection and try again.".into(),
+        Check::Newest(at) if logical_day(at) == today => at.format("You are up to date. Checked today at %H:%M.").to_string(),
+        Check::Newest(at) => format!("You are up to date. Checked on {}.", copy_text(at, today)),
+        Check::Failed => "Could not check for updates. Check your connection and try again.".into(),
     }
 }
 
@@ -1059,7 +1059,7 @@ mod tests {
         let s = steady(&[], feb(8), 7, feb(8), false);
         assert_eq!((s.line.as_str(), s.area.as_str(), s.last.as_str(), s.points.len()), ("", "", "", 1));
         assert!(!s.points[0].shown);
-        assert_eq!(steady_text(None, None, None).1, "Your line starts when your first day is over.");
+        assert_eq!(steady_text(None, None, None).1, "Your line starts after your first day.");
         assert_eq!(steady_text(None, Some(76), None), ("".into(), "A new week starts. Last week: 76%".into()));
         assert_eq!(steady_text(Some(85), Some(76), None), ("85%".into(), "of your plan done this week. Last week: 76%".into()));
         assert_eq!(steady_text(Some(75), None, Some(("May", "April"))), ("75%".into(), "of your plan done in May.".into()));
@@ -1095,8 +1095,8 @@ mod tests {
         let other = Keys { alt: true, key: b'K' };
         let words = |state| quick_words(state, keys);
         assert_eq!(words(Quick::Off), ("Off. You can still open quick add from the tray icon.".into(), false));
-        assert_eq!(words(Quick::Ours), ("Write a task from any app. Click the keys to change them.".into(), false));
-        let wait = "Hold Ctrl or Alt, and Shift, then press a letter, Space or F1 to F11. Esc keeps the old one.";
+        assert_eq!(words(Quick::Ours), ("Add a task from any app. Click the keys to change them.".into(), false));
+        let wait = "Hold Shift and Ctrl or Alt, then press a letter, Space or F1 to F11. Esc cancels.";
         assert_eq!(words(Quick::Waiting), (wait.into(), false));
         assert_eq!(words(Quick::Refused("Why.")), ("Why.".into(), true));
         assert_eq!(words(Quick::InUse(other)), ("Another app already uses Alt+Shift+K.".into(), true));
@@ -1122,11 +1122,11 @@ mod tests {
         let today = at.date();
         assert_eq!(check_text(Check::Nothing, today), "");
         assert_eq!(check_text(Check::Running, today), "Checking\u{2026}");
-        assert_eq!(check_text(Check::Newest(at), today), "You have the newest version. Checked today at 09:14.");
+        assert_eq!(check_text(Check::Newest(at), today), "You are up to date. Checked today at 09:14.");
         let later = today + Days::new(1);
-        assert_eq!(check_text(Check::Newest(at), later), "You have the newest version. Checked on 1 January, 09:14.");
+        assert_eq!(check_text(Check::Newest(at), later), "You are up to date. Checked on 1 January, 09:14.");
         let night = later.and_hms_opt(1, 30, 0).unwrap();
-        assert_eq!(check_text(Check::Newest(night), today), "You have the newest version. Checked today at 01:30.");
-        assert_eq!(check_text(Check::Failed, today), "Could not check. Look at your connection and try again.");
+        assert_eq!(check_text(Check::Newest(night), today), "You are up to date. Checked today at 01:30.");
+        assert_eq!(check_text(Check::Failed, today), "Could not check for updates. Check your connection and try again.");
     }
 }

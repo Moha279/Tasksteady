@@ -55,7 +55,7 @@ export component Tasks inherits HorizontalLayout {
     Panel {
         heading: Data.list-title;
         horizontal-stretch: 1;
-        note: Data.list == -3 ? "Deleted for good after 30 days" : Data.list == -2 && Data.tasks.length >= 500 ? "Showing the newest 500" : "";
+        note: Data.list == -3 ? "Deleted forever after 30 days" : Data.list == -2 && Data.tasks.length >= 500 ? "Showing the newest 500" : "";
         link: !root.open ? "" : Data.pinned == Data.list ? "Unpin" : "Pin on screen";
         link-clicked => { Act.pin(Data.list); }
         add: root.own ? "Edit or delete" : "";
@@ -94,7 +94,7 @@ export component Tasks inherits HorizontalLayout {
                     Rectangle { width: 2px; }
                     Small { text: task.quadrant == 4 ? "" : Data.priorities[task.quadrant - 1]; width: 138px; }
                     if root.open: IconButton { icon: Icons.play; label: "Focus on " + task.title; clicked => { Act.focus-task(task.id); } }
-                    if root.open: StarButton { on: task.star; label: task.star ? "Take " + task.title + " out of today's plan" : "Put " + task.title + " into today's plan"; clicked => { Act.star(task.id, !task.star); } }
+                    if root.open: StarButton { on: task.star; label: task.star ? "Remove " + task.title + " from today's plan" : "Add " + task.title + " to today's plan"; clicked => { Act.star(task.id, !task.star); } }
                     if Data.list == -3: LinkButton { text: "Restore"; clicked => { Act.restore(task.id); } }
                 }
             }
