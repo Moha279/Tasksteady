@@ -1,4 +1,5 @@
 pub mod day;
+pub mod eyes;
 pub mod db;
 pub mod focus;
 pub mod goals;

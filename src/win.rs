@@ -1,19 +1,22 @@
 //! Every Win32 call lives here.
+#![cfg_attr(not(test), expect(dead_code))]
 
+use tasksteady::eyes::{self, Dot};
 use tasksteady::settings::Rect;
 use tasksteady::shortcut::{self, Keys, Pressed};
 use slint::winit_030::WinitWindowAccessor;
 use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::{Dwm::*, Gdi::*};
 use windows::Win32::Networking::WinHttp::*;
-use windows::Win32::System::{Diagnostics::Debug::MessageBeep, Registry::*, Threading::*};
+use windows::Win32::System::{Diagnostics::Debug::MessageBeep, Registry::*, SystemInformation::GetTickCount, Threading::*};
 use windows::Win32::UI::Controls::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass, ShellExecuteW};
+use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, HSTRING, PCWSTR, PWSTR, w};
 
@@ -291,6 +294,255 @@ pub fn pressed() -> Pressed {
     }
 }
 
+/// What the black screen says.
+pub struct DarkText {
+    pub sentence: String,
+    /// Whether a sound tells when it is over.
+    pub sound: bool,
+}
+
+/// Every screen black, with the sentence and the dots on one of them. Runs on a thread of its own,
+/// so that it always ends in time, also while the rest of the app is busy. Dropping it closes it.
+pub struct Dark {
+    thread: u32,
+    // While this is held, Windows gives the number of the thread to no other one.
+    _handle: std::thread::JoinHandle<()>,
+}
+
+/// For the thread of a `Dark`: the user clicked or a screen changed, and the app wants it closed.
+const SKIP_DARK: u32 = WM_APP;
+const CLOSE_DARK: u32 = WM_APP + 1;
+
+struct Scene {
+    text: DarkText,
+    /// The one window with the text.
+    main: HWND,
+    lit: usize,
+    esc: bool,
+}
+
+thread_local! {
+    static SCENE: RefCell<Option<Scene>> = const { RefCell::new(None) };
+}
+
+impl Dark {
+    /// The text is on the screen of the window `near`. `on_end` hears true after the full time, and false if
+    /// it was skipped or Windows refused. It does not run when this is dropped first.
+    pub fn start(text: DarkText, near: isize, on_end: impl FnOnce(bool) + Send + 'static) -> Dark {
+        let (tell_thread, thread) = channel();
+        let handle = std::thread::spawn(move || {
+            unsafe {
+                // Makes the queue of this thread, so that no message to it gets lost.
+                let _ = PeekMessageW(&mut MSG::default(), None, 0, 0, PM_NOREMOVE);
+                let _ = tell_thread.send(GetCurrentThreadId());
+            }
+            if let Some(over) = turn_dark(text, HWND(near as *mut _)) {
+                on_end(over);
+            }
+            // The key that skipped must not reach the app below, so it stays ours until it is up.
+            for _ in 0..100 {
+                if unsafe { GetAsyncKeyState(VK_ESCAPE.0 as i32) } >= 0 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let _ = unsafe { UnregisterHotKey(None, 1) };
+        });
+        Dark { thread: thread.recv().unwrap_or(0), _handle: handle }
+    }
+}
+
+impl Drop for Dark {
+    fn drop(&mut self) {
+        let _ = unsafe { PostThreadMessageW(self.thread, CLOSE_DARK, WPARAM(0), LPARAM(0)) };
+    }
+}
+
+/// Returns after the black is gone: true if the time was over, `None` if the app closed it.
+fn turn_dark(text: DarkText, near: HWND) -> Option<bool> {
+    unsafe extern "system" fn add(m: HMONITOR, _: HDC, _: *mut RECT, list: LPARAM) -> BOOL {
+        unsafe { &mut *(list.0 as *mut Vec<HMONITOR>) }.push(m);
+        true.into()
+    }
+    let mut windows: Vec<HWND> = Vec::new();
+    let result = unsafe {
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(dark_window),
+            lpszClassName: w!("TasksteadyDark"),
+            hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0),
+            ..Default::default()
+        };
+        // Fails the second time, because it is there already.
+        RegisterClassW(&class);
+        let main = MonitorFromWindow(near, MONITOR_DEFAULTTOPRIMARY);
+        let mut screens: Vec<HMONITOR> = Vec::new();
+        let _ = EnumDisplayMonitors(None, None, Some(add), LPARAM(&mut screens as *mut _ as isize));
+        let esc = RegisterHotKey(None, 1, MOD_NOREPEAT, VK_ESCAPE.0 as u32).is_ok();
+        SCENE.set(Some(Scene { text, main: HWND::default(), lit: 1, esc }));
+        for m in screens {
+            let Some(r) = screen(m).map(|i| to_rect(i.rcMonitor)) else { continue };
+            let ex = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+            let title = w!("Tasksteady dark screen");
+            let made = CreateWindowExW(ex, w!("TasksteadyDark"), title, WS_POPUP, r.x, r.y, r.w, r.h, None, None, None, None);
+            let Ok(h) = made else { continue };
+            if m == main {
+                SCENE.with_borrow_mut(|s| s.iter_mut().for_each(|s| s.main = h));
+            }
+            windows.push(h);
+        }
+        let readable = SCENE.with_borrow(|s| s.as_ref().is_some_and(|s| !s.main.is_invalid()));
+        if readable { stay_dark(&windows) } else { Some(false) }
+    };
+    for h in windows {
+        let _ = unsafe { DestroyWindow(h) };
+    }
+    SCENE.set(None);
+    result
+}
+
+unsafe fn stay_dark(windows: &[HWND]) -> Option<bool> {
+    unsafe {
+        let on_top = |flags| {
+            for h in windows {
+                let _ = SetWindowPos(*h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | flags);
+            }
+        };
+        on_top(SWP_SHOWWINDOW);
+        let start = Instant::now();
+        let timer = SetTimer(None, 0, 1000, None);
+        let mut msg = MSG::default();
+        let result = loop {
+            if GetMessageW(&mut msg, None, 0, 0).0 <= 0 {
+                break Some(false);
+            }
+            match msg.message {
+                WM_TIMER if msg.hwnd.is_invalid() => {
+                    // By the clock, because Windows may leave a timer message out. It may also come a little early.
+                    let passed = (start.elapsed() + Duration::from_millis(50)).as_secs() as usize;
+                    if passed >= eyes::BREAK as usize {
+                        break Some(true);
+                    }
+                    light(passed + 1);
+                    // A message from Windows may have come above.
+                    on_top(SET_WINDOW_POS_FLAGS(0));
+                }
+                WM_HOTKEY | SKIP_DARK => break Some(false),
+                CLOSE_DARK => break None,
+                _ => {
+                    DispatchMessageW(&msg);
+                }
+            }
+        };
+        let _ = KillTimer(None, timer);
+        result
+    }
+}
+
+/// Lights the dots up to `lit` and repaints only those that change.
+unsafe fn light(lit: usize) {
+    let Some((h, from)) = SCENE.with_borrow_mut(|s| s.as_mut().map(|s| (s.main, std::mem::replace(&mut s.lit, lit)))) else { return };
+    let mut r = RECT::default();
+    unsafe {
+        let _ = GetClientRect(h, &mut r);
+        for dot in &eyes::dots(r.right, r.bottom)[from.min(lit)..lit] {
+            let _ = InvalidateRect(Some(h), Some(&dot_area(dot)), true);
+        }
+    }
+}
+
+fn dot_area(d: &Dot) -> RECT {
+    let half = d.r * 2;
+    RECT { left: d.x - half, top: d.y - half, right: d.x + half, bottom: d.y + half }
+}
+
+unsafe extern "system" fn dark_window(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        match msg {
+            // Not when the button goes down: then its way up would arrive in the app below.
+            WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_DISPLAYCHANGE => {
+                let _ = PostThreadMessageW(GetCurrentThreadId(), SKIP_DARK, WPARAM(0), LPARAM(0));
+                LRESULT(0)
+            }
+            WM_SETCURSOR => {
+                SetCursor(None);
+                LRESULT(1)
+            }
+            WM_PAINT => {
+                let (mut ps, mut r) = (PAINTSTRUCT::default(), RECT::default());
+                let _ = GetClientRect(h, &mut r);
+                let dc = BeginPaint(h, &mut ps);
+                SCENE.with_borrow(|s| {
+                    if let Some(s) = s.as_ref().filter(|s| s.main == h) {
+                        draw_dark(dc, r.right, r.bottom, s);
+                    }
+                });
+                let _ = EndPaint(h, &ps);
+                LRESULT(0)
+            }
+            _ => DefWindowProcW(h, msg, w, l),
+        }
+    }
+}
+
+/// Colours are blue, green, red, as Windows wants them.
+unsafe fn draw_dark(dc: HDC, w: i32, h: i32, scene: &Scene) {
+    // All sizes follow the screen, so its scale does not matter.
+    let size = |px: f32| (px * w.min(h) as f32 / 1080.0).round() as i32;
+    let write = |text: &str, face: PCWSTR, height: i32, colour: u32, at: RECT, more: DRAW_TEXT_FORMAT| unsafe {
+        let (set, out, clip) = (DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS);
+        let font = CreateFontW(-height, 0, 0, 0, 400, 0, 0, 0, set, out, clip, ANTIALIASED_QUALITY, 0, face);
+        let old = SelectObject(dc, font.into());
+        SetTextColor(dc, COLORREF(colour));
+        let mut words: Vec<u16> = text.encode_utf16().collect();
+        let mut at = at;
+        DrawTextW(dc, &mut words, &mut at, DT_CENTER | DT_NOPREFIX | DT_NOCLIP | more);
+        SelectObject(dc, old);
+        let _ = DeleteObject(font.into());
+        at.bottom - at.top
+    };
+    unsafe { SetBkMode(dc, TRANSPARENT) };
+    let row = |top: i32| RECT { left: w / 5, top, right: w * 4 / 5, bottom: h };
+    // The last flag also breaks a single word that is too long for a line.
+    let wrap = DT_WORDBREAK | DT_EDITCONTROL;
+    let (face, big) = (w!("Segoe UI Semibold"), size(40.0));
+    let high = write(&scene.text.sentence, face, big, 0, row(0), wrap | DT_CALCRECT);
+    write(&scene.text.sentence, face, big, 0xf4f4ee, row(h * 35 / 100 - high), wrap);
+    let far = "Look at something at least 20 feet (6 metres) away.";
+    write(far, w!("Segoe UI"), size(22.0), 0xccccb9, row(h * 38 / 100), wrap);
+    let end = if scene.text.sound { "A soft sound tells you when to look back." } else { "Your screen comes back by itself." };
+    let way = if scene.esc { "Esc or click to skip." } else { "Click to skip." };
+    write(&format!("{end} {way}"), w!("Segoe UI"), size(17.0), 0xa5a58f, row(h * 82 / 100), wrap);
+    let dots = eyes::dots(w, h);
+    for (i, dot) in dots.iter().enumerate() {
+        let colour = if i >= scene.lit { 0x36351f } else if i + 1 == dots.len() { 0xa8e9ff } else { 0xc5c78c };
+        // Circles of Windows have rough edges, this character has not. It fills 73% of its height.
+        let height = (dot.r as f32 * 2.0 / 0.73).round() as i32;
+        write("●", w!("Segoe UI Symbol"), height, colour, dot_area(dot), DT_VCENTER | DT_SINGLELINE);
+    }
+}
+
+pub struct Presence {
+    /// Also when a screen saver runs.
+    pub locked: bool,
+    /// An app fills the screen, or a presentation runs.
+    pub full: bool,
+    /// Since the last key or mouse.
+    pub idle: Duration,
+}
+
+pub fn presence() -> Presence {
+    let state = unsafe { SHQueryUserNotificationState() }.ok();
+    let mut last = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    let known = unsafe { GetLastInputInfo(&mut last) }.as_bool();
+    // The count of Windows starts again after 49 days.
+    let idle = if known { unsafe { GetTickCount() }.wrapping_sub(last.dwTime) } else { 0 };
+    Presence {
+        locked: state == Some(QUNS_NOT_PRESENT),
+        full: [QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_PRESENTATION_MODE].map(Some).contains(&state),
+        idle: Duration::from_millis(idle as u64),
+    }
+}
+
 /// True for the first program that uses `name`. A later one wakes the first, which then calls `on_second`.
 pub fn claim_single_instance(name: &str, on_second: impl Fn() + Send + 'static) -> bool {
     unsafe {
@@ -429,8 +681,9 @@ pub fn tell(text: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Hotkey, Keys, quit_event_name, wait_for_end};
+    use super::{Dark, DarkText, Hotkey, Keys, foreground, presence, quit_event_name, wait_for_end};
     use std::path::Path;
+    use std::time::Duration;
 
     #[test]
     fn quit_event_name_matches_installer_hash() {
@@ -466,10 +719,48 @@ mod tests {
 
     #[test]
     fn waiting_ends_with_the_process() {
-        use std::time::Duration;
         let mut child = std::process::Command::new("cmd").args(["/c", "exit"]).spawn().unwrap();
         assert!(wait_for_end(child.id(), Duration::from_secs(10)));
         child.wait().unwrap();
         assert!(!wait_for_end(std::process::id(), Duration::from_millis(50)));
+    }
+
+    #[test]
+    fn presence_answers_on_this_computer() {
+        // A server without a screen may count as locked; only the time has to make sense.
+        assert!(presence().idle < Duration::from_secs(60 * 86_400));
+    }
+
+    /// Turns every screen black. Run by hand: cargo test --bins show_the_dark_screen -- --ignored --nocapture
+    #[test]
+    #[ignore = "turns every screen black for 20 seconds"]
+    fn show_the_dark_screen() {
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn SetProcessDpiAwarenessContext(context: isize) -> i32;
+        }
+        // Real pixels, as the app has them.
+        unsafe { SetProcessDpiAwarenessContext(-4) };
+        let sentence = std::env::var("SENTENCE").unwrap_or_else(|_| "Find the farthest thing you can see.".into());
+        let (tell, ended) = std::sync::mpsc::channel();
+        let start = std::time::Instant::now();
+        // This thread sleeps in `recv`, as a busy interface would.
+        let dark = Dark::start(DarkText { sentence, sound: true }, foreground(), move |over| tell.send(over).unwrap());
+        let over = ended.recv_timeout(Duration::from_secs(25)).expect("it always ends");
+        println!("over: {over}, after {:.1} s", start.elapsed().as_secs_f32());
+        while !dark._handle.is_finished() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Prints what Windows says about the user for 10 seconds. Changes nothing.
+    #[test]
+    #[ignore = "only prints"]
+    fn show_the_presence() {
+        for _ in 0..10 {
+            let p = presence();
+            println!("locked {}, full {}, idle {:.1} s", p.locked, p.full, p.idle.as_secs_f32());
+            std::thread::sleep(Duration::from_secs(1));
+        }
     }
 }
