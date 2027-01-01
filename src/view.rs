@@ -8,6 +8,7 @@ use tasksteady::focus::{Source, Target};
 use tasksteady::routines::{Kind, Part, Routine, RoutineToday};
 use tasksteady::score::DayScore;
 use tasksteady::settings::PinnedList;
+use tasksteady::shortcut::Keys;
 use tasksteady::tasks::{ListRef, Task};
 use tasksteady::{focus, goals, notes, reading, routines, score, subjects, tasks};
 use rusqlite::Result;
@@ -670,6 +671,48 @@ pub fn note_rows(all: &[notes::Note], today: Day, local: impl Fn(i64) -> NaiveDa
     all.iter().map(row).collect()
 }
 
+/// How the quick add shortcut is doing. The last three wait for new keys.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Quick {
+    Off,
+    Ours,
+    /// Another app had the keys first.
+    Taken,
+    Waiting,
+    Refused(&'static str),
+    /// The keys just tried belong to another app.
+    InUse(Keys),
+}
+
+impl Quick {
+    pub fn waits(self) -> bool {
+        matches!(self, Quick::Waiting | Quick::Refused(_) | Quick::InUse(_))
+    }
+}
+
+/// The line below the setting, and whether it tells about a problem.
+pub fn quick_words(state: Quick, keys: Keys) -> (String, bool) {
+    match state {
+        Quick::Off => ("Off. You can still open quick add from the tray icon.".into(), false),
+        Quick::Ours => ("Write a task from any app. Click the keys to change them.".into(), false),
+        Quick::Waiting => {
+            ("Hold Ctrl or Alt, and Shift, then press a letter, Space or F1 to F11. Esc keeps the old one.".into(), false)
+        }
+        Quick::Refused(why) => (why.into(), true),
+        Quick::Taken => (format!("Another app already uses {keys}."), true),
+        Quick::InUse(tried) => (format!("Another app already uses {tried}."), true),
+    }
+}
+
+/// The entry in the tray menu.
+pub fn quick_tray(state: Quick, keys: Keys) -> String {
+    match state {
+        Quick::Off => "Quick add".into(),
+        Quick::Taken => "Quick add (shortcut in use by another app)".into(),
+        _ => format!("Quick add\t{keys}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1008,5 +1051,22 @@ mod tests {
         let rows = note_rows(&all, feb(11), local);
         assert_eq!(rows.iter().map(|r| r.at.as_str()).collect::<Vec<_>>(), ["Today, 09:05", "Yesterday", "2 Feb"]);
         assert_eq!((rows[0].title.as_str(), rows[0].text.as_str()), ("Milk", "2 l"));
+    }
+
+    #[test]
+    fn the_shortcut_texts_follow_its_state() {
+        let keys = Keys::DEFAULT;
+        let other = Keys { alt: true, key: b'K' };
+        let words = |state| quick_words(state, keys);
+        assert_eq!(words(Quick::Off), ("Off. You can still open quick add from the tray icon.".into(), false));
+        assert_eq!(words(Quick::Ours), ("Write a task from any app. Click the keys to change them.".into(), false));
+        let wait = "Hold Ctrl or Alt, and Shift, then press a letter, Space or F1 to F11. Esc keeps the old one.";
+        assert_eq!(words(Quick::Waiting), (wait.into(), false));
+        assert_eq!(words(Quick::Refused("Why.")), ("Why.".into(), true));
+        assert_eq!(words(Quick::InUse(other)), ("Another app already uses Alt+Shift+K.".into(), true));
+        assert_eq!(words(Quick::Taken), ("Another app already uses Ctrl+Shift+Space.".into(), true));
+        assert_eq!(quick_tray(Quick::Ours, keys), "Quick add\tCtrl+Shift+Space");
+        assert_eq!(quick_tray(Quick::Off, keys), "Quick add");
+        assert_eq!(quick_tray(Quick::Taken, keys), "Quick add (shortcut in use by another app)");
     }
 }

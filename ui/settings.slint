@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { Data, Act } from "data.slint";
-import { Press, Label, Button, Panel, Divider, Toggle } from "parts.slint";
+import { Keyboard, Press, Label, Button, Panel, Divider, Toggle } from "parts.slint";
 
 // One setting: its name, what it means, and its control on the right.
 component SettingRow inherits VerticalLayout {
@@ -28,12 +28,90 @@ component SettingRow inherits VerticalLayout {
     Divider { }
 }
 
+// The shortcut, as a button that waits for new keys. Not a Press: while it waits, Space and Enter are
+// keys like any other.
+component KeysButton inherits Rectangle {
+    in property <bool> enabled;
+    min-width: 150px;
+    height: 30px;
+    border-radius: 5px;
+    border-width: Data.quick-waiting || focus.has-focus ? 2px : 0px;
+    border-color: Theme.kept;
+    background: Data.quick-waiting ? Theme.paper : touch.has-hover ? Theme.tint-hover : Theme.tint;
+    opacity: root.enabled ? 1 : 0.5;
+    accessible-role: button;
+    accessible-label: "Change the shortcut, " + words.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.start(); }
+    function start() {
+        if (root.enabled) {
+            Act.wait-for-keys(true);
+            focus.focus();
+        }
+    }
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        changed has-focus => {
+            if (self.has-focus) {
+                Keyboard.at = root.absolute-position;
+                Keyboard.height = root.height;
+                Keyboard.moves += 1;
+            } else if (Data.quick-waiting) {
+                Act.wait-for-keys(false);
+            }
+        }
+        key-pressed(event) => {
+            if (!Data.quick-waiting) {
+                if (event.text == Key.Return || event.text == " ") {
+                    root.start();
+                    return accept;
+                }
+                return reject;
+            }
+            if (event.text == Key.Tab || event.text == Key.Backtab) {
+                // Moves on, and that ends the waiting.
+                return reject;
+            }
+            if (event.text == Key.Escape) {
+                Act.wait-for-keys(false);
+            } else if (!event.repeat && event.text != Key.Shift && event.text != Key.ShiftR && event.text != Key.Control && event.text != Key.ControlR && event.text != Key.Alt && event.text != Key.AltGr && event.text != Key.Meta && event.text != Key.MetaR) {
+                Act.keys-pressed();
+            }
+            accept
+        }
+        touch := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            clicked => { root.start(); }
+        }
+    }
+    words := Text {
+        x: 12px;
+        width: parent.width - 24px;
+        height: 100%;
+        text: Data.quick-waiting ? "Press the keys…" : Data.quick-keys;
+        color: Theme.kept;
+        font-size: 13px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
 component General inherits VerticalLayout {
     spacing: 10px;
     SettingRow {
         title: "Start with Windows";
         text: "Opens quietly in the tray";
         Toggle { label: "Start with Windows"; checked: Data.autostart; clicked => { Act.set-autostart(!Data.autostart); } }
+    }
+    SettingRow {
+        title: "Quick add shortcut";
+        text: Data.quick-words;
+        late: Data.quick-bad;
+        KeysButton { enabled: Data.quick-on; }
+        Toggle { label: "Quick add shortcut"; checked: Data.quick-on; clicked => { Act.set-quick-on(!Data.quick-on); } }
     }
     SettingRow {
         title: "Sound when the timer or a break ends";

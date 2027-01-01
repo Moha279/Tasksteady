@@ -3,7 +3,7 @@ export component Tray inherits SystemTrayIcon {
     in property <bool> list-shown;
     in property <bool> note-shown;
     in property <bool> autostart;
-    in property <bool> shortcut: true;
+    in property <string> quick-add-text: "Quick add";
     in property <image> picture;
     callback pressed();
     callback open();
@@ -19,7 +19,7 @@ export component Tray inherits SystemTrayIcon {
     title: "Tasksteady";
     Menu {
         MenuItem { title: "Open"; activated => { root.open(); } }
-        MenuItem { title: root.shortcut ? "Quick add\u{9}Ctrl+Shift+Space" : "Quick add (shortcut in use by another app)"; activated => { root.quick-add(); } }
+        MenuItem { title: root.quick-add-text; activated => { root.quick-add(); } }
         MenuSeparator { }
         MenuItem { title: "Timer"; checkable: true; checked: root.timer-shown; activated => { root.toggle-timer(); } }
         MenuItem { title: "Tasks"; checkable: true; checked: root.list-shown; activated => { root.toggle-list(); } }

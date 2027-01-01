@@ -95,6 +95,9 @@ export component MainWindow inherits Window {
         }
     }
 
+    // A click anywhere ends the waiting for a new shortcut.
+    if Data.quick-waiting: TouchArea { clicked => { Act.wait-for-keys(false); } }
+
     form := PopupWindow {
         x: 0;
         y: 0;

@@ -176,6 +176,7 @@ impl App {
                 crate::tips::hide();
                 if let Some(app) = weak.upgrade() {
                     // Dropping the component gives its memory back. It cannot be dropped inside its own event.
+                    app.wait_for_keys(false);
                     app.later(|app| drop(app.main.take()));
                 }
                 slint::CloseRequestResponse::HideWindow
@@ -328,6 +329,7 @@ impl App {
         let act = Act::get(window);
         on!(self, act, on_tab, |app, tab| {
             app.place.tab.set(tab);
+            app.wait_for_keys(false);
             app.check_day();
             app.refresh_main();
         });
