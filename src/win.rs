@@ -1,10 +1,12 @@
 //! Every Win32 call lives here.
 
 use tasksteady::settings::Rect;
+use tasksteady::shortcut::{self, Keys, Pressed};
 use slint::winit_030::WinitWindowAccessor;
 use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, channel};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::{Dwm::*, Gdi::*};
 use windows::Win32::System::{Diagnostics::Debug::MessageBeep, Registry::*, Threading::*};
@@ -205,20 +207,82 @@ fn to_rect(r: RECT) -> Rect {
     Rect { x: r.left, y: r.top, w: r.right - r.left, h: r.bottom - r.top }
 }
 
-/// Calls `on_press` on its own thread for every Ctrl+Shift+Space. False if another app owns the shortcut.
-pub fn register_hotkey(on_press: impl Fn() + Send + 'static) -> bool {
-    let (tell, told) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let ours = unsafe { RegisterHotKey(None, 1, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_SPACE.0 as u32) }.is_ok();
-        let _ = tell.send(ours);
-        let mut msg = MSG::default();
-        while ours && unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
-            if msg.message == WM_HOTKEY {
-                on_press();
+/// The one shortcut that works in every app. Windows ties it to the thread that asked for it.
+pub struct Hotkey {
+    thread: u32,
+    answer: Receiver<bool>,
+    held: Cell<Option<Keys>>,
+}
+
+/// For the thread of a `Hotkey`: the modifiers, or 0 to release, and the key.
+const CHANGE_KEYS: u32 = WM_APP;
+
+impl Hotkey {
+    pub fn start(on_press: impl Fn() + Send + 'static) -> Hotkey {
+        let (tell, answer) = channel();
+        let (tell_thread, thread) = channel();
+        std::thread::spawn(move || {
+            let mut msg = MSG::default();
+            unsafe {
+                // Makes the queue of this thread, so that no message to it gets lost.
+                let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
+                let _ = tell_thread.send(GetCurrentThreadId());
+                let mut now = None;
+                while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+                    match msg.message {
+                        WM_HOTKEY => on_press(),
+                        CHANGE_KEYS => {
+                            let release = msg.wParam.0 == 0;
+                            // The new keys come first, so a refusal leaves the old ones as they are.
+                            let next = if now == Some(1) { 2 } else { 1 };
+                            let with = HOT_KEY_MODIFIERS(msg.wParam.0 as u32) | MOD_NOREPEAT;
+                            let done = release || RegisterHotKey(None, next, with, msg.lParam.0 as u32).is_ok();
+                            if done {
+                                if let Some(id) = now {
+                                    let _ = UnregisterHotKey(None, id);
+                                }
+                                now = (!release).then_some(next);
+                            }
+                            let _ = tell.send(done);
+                        }
+                        _ => {}
+                    }
+                }
             }
+        });
+        Hotkey { thread: thread.recv().unwrap_or(0), answer, held: Cell::new(None) }
+    }
+
+    /// `None` releases the keys. False: Windows refused, and the earlier keys still work.
+    pub fn set(&self, keys: Option<Keys>) -> bool {
+        if keys == self.held.get() {
+            return true;
         }
-    });
-    told.recv().unwrap_or(false)
+        let (with, key) = keys.map_or((0, 0), |k| ((MOD_SHIFT | if k.alt { MOD_ALT } else { MOD_CONTROL }).0, k.key));
+        let sent = unsafe { PostThreadMessageW(self.thread, CHANGE_KEYS, WPARAM(with as usize), LPARAM(key as isize)) };
+        let done = sent.is_ok() && self.answer.recv().unwrap_or(false);
+        if done {
+            self.held.set(keys);
+        }
+        done
+    }
+
+    pub fn is_held(&self) -> bool {
+        self.held.get().is_some()
+    }
+}
+
+/// What is held down while a key event is handled. Asked from Windows, because the typed character
+/// depends on the keyboard layout.
+pub fn pressed() -> Pressed {
+    let down = |key: u16| unsafe { GetKeyState(key as i32) } < 0;
+    Pressed {
+        shift: down(VK_SHIFT.0),
+        ctrl: down(VK_CONTROL.0),
+        alt: down(VK_MENU.0),
+        win: down(VK_LWIN.0) || down(VK_RWIN.0),
+        key: (0..=u8::MAX).find(|key| shortcut::usable(*key) && down(*key as u16)),
+    }
 }
 
 /// True for the first program that uses `name`. A later one wakes the first, which then calls `on_second`.
@@ -316,7 +380,7 @@ pub fn tell(text: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::quit_event_name;
+    use super::{Hotkey, Keys, quit_event_name};
     use std::path::Path;
 
     #[test]
@@ -336,5 +400,18 @@ mod tests {
     fn quit_event_name_is_short_for_deep_paths() {
         let deep = format!(r"C:\{}\tasksteady.exe", "a".repeat(300));
         assert!(quit_event_name(Path::new(&deep)).len() < 45);
+    }
+
+    #[test]
+    fn a_refused_shortcut_leaves_the_old_one_working() {
+        let (f10, f11) = (Keys { alt: true, key: 0x79 }, Keys { alt: true, key: 0x7a });
+        let (first, second) = (Hotkey::start(|| {}), Hotkey::start(|| {}));
+        assert!(first.set(Some(f10)));
+        assert!(second.set(Some(f11)));
+        assert!(!second.set(Some(f10)), "the first one has it");
+        assert!(!first.set(Some(f11)), "the second one still has its old keys");
+        assert!(second.set(None));
+        assert!(first.set(Some(f11)), "released keys are free");
+        assert!(second.set(Some(f10)), "the keys before are free as well");
     }
 }

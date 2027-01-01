@@ -3,6 +3,7 @@ use crate::main_window::{Main, Place};
 use crate::note_page::FloatingNote;
 use crate::pinned::Pinned;
 use crate::quickadd::QuickAdd;
+use crate::view::Quick;
 use crate::{LineKind, TimerState, TimerWindow, Tray, view, win};
 use chrono::{Local, NaiveDateTime, TimeZone};
 use tasksteady::day::{Day, logical_day};
@@ -11,6 +12,7 @@ use tasksteady::focus::{self, Length, Phase, Rest, Session, Source, Target, Tick
 use tasksteady::notes::{self, Note};
 use tasksteady::score::{self, DayScore};
 use tasksteady::settings::{self, Mode};
+use tasksteady::shortcut::Keys;
 use tasksteady::tasks;
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, Weak};
 use std::cell::{Cell, RefCell};
@@ -42,6 +44,9 @@ pub struct App {
     /// The message with a button that is still open, and what the button brings back.
     pub gone: RefCell<Option<(String, Gone)>>,
     pub tray: Tray,
+    pub hotkey: win::Hotkey,
+    pub keys: Cell<Keys>,
+    pub keys_state: Cell<Quick>,
     second: Timer,
     pub main: RefCell<Option<Main>>,
     pub place: Place,
@@ -91,6 +96,7 @@ impl App {
             settings::get(&db, "timer_length")?.and_then(|v| Length::read(&v)).unwrap_or(Length::Down(55)),
         );
         timer.set_rest(settings::get(&db, "timer_rest")?.and_then(|v| Rest::read(&v)).unwrap_or_default());
+        let keys = settings::get(&db, "quick_add_keys")?.and_then(|v| Keys::parse(&v)).unwrap_or(Keys::DEFAULT);
         let day = today();
         score::start_day(&db, day)?;
         let window = TimerWindow::new()?;
@@ -114,6 +120,9 @@ impl App {
             gone: RefCell::default(),
             window,
             tray,
+            hotkey: win::Hotkey::start(|| App::from_thread(|app| app.hotkey_pressed())),
+            keys: Cell::new(keys),
+            keys_state: Cell::new(Quick::Off),
             second: Timer::default(),
             db,
             db_path,
@@ -514,8 +523,7 @@ impl App {
                 }
             }
         };
-        let ours = win::register_hotkey(|| App::from_thread(|app| app.quick_add()));
-        self.tray.set_shortcut(ours);
+        self.start_hotkey();
         self.tray.on_quick_add(on(|app| app.quick_add()));
         self.tray.set_autostart(win::autostart_enabled());
         self.tray.on_toggle_autostart(on(|app| {

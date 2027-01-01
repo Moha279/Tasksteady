@@ -90,6 +90,13 @@ export global Data {
     in-out property <int> settings-part;
     in property <bool> autostart;
     in property <bool> sound;
+    in property <bool> quick-on;
+    // The next keys pressed become the shortcut.
+    in property <bool> quick-waiting;
+    in property <string> quick-keys;
+    in property <string> quick-words;
+    // The words tell about a problem.
+    in property <bool> quick-bad;
     in property <string> version;
     // The list of licences is beside the program.
     in property <bool> licences;
@@ -174,6 +181,9 @@ export global Act {
 
     callback set-autostart(on: bool);
     callback set-sound(on: bool);
+    callback set-quick-on(on: bool);
+    callback wait-for-keys(on: bool);
+    callback keys-pressed();
     callback open-source();
     callback open-licences();
 

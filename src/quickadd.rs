@@ -1,4 +1,4 @@
-//! The line that opens with Ctrl+Shift+Space over any app.
+//! The line that opens over any app with the quick add shortcut.
 
 use crate::app::{App, when_created};
 use crate::{QuickAddWindow, win};

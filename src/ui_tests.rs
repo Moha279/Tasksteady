@@ -844,3 +844,84 @@ fn the_parts_of_settings_open_from_the_list() {
     parts.dedup();
     assert_eq!(parts, [0, 1, 2, 3]);
 }
+
+/// Settings with the shortcut on. What the page asks for, it gets: `waits` is also shown.
+fn shortcut_page(on: bool) -> (Screen, Seen<bool>, Seen<()>, (f32, f32)) {
+    let screen = Screen::open(7, 0);
+    let data = Data::get(&screen.main);
+    data.set_quick_on(on);
+    data.set_quick_keys("Ctrl+Shift+Space".into());
+    data.set_quick_words("Write a task from any app. Click the keys to change them.".into());
+    let (waits, keys) = (Seen::default(), Seen::default());
+    let (seen, weak) = (waits.clone(), screen.main.as_weak());
+    Act::get(&screen.main).on_wait_for_keys(move |on| {
+        seen.borrow_mut().push(on);
+        Data::get(&weak.unwrap()).set_quick_waiting(on);
+    });
+    let seen = keys.clone();
+    Act::get(&screen.main).on_keys_pressed(move || seen.borrow_mut().push(()));
+    screen.draw();
+    // Left of the switch, in the second row.
+    (screen, waits, keys, (840.0, 200.0))
+}
+
+#[test]
+fn the_keyboard_starts_the_waiting_for_keys_and_tab_ends_it() {
+    let (screen, waits, keys, _) = shortcut_page(true);
+    for _ in 0..30 {
+        screen.press(Key::Tab);
+        // Enter on a tab or a part would leave the page, so only the button is tried: it is the one after "About".
+        if waits.borrow().is_empty() && Data::get(&screen.main).get_settings_part() == 0 {
+            screen.press(" ");
+            Data::get(&screen.main).set_settings_part(0);
+        }
+    }
+    assert_eq!(*waits.borrow(), [true, false], "Tab ends the waiting");
+    assert!(keys.borrow().is_empty());
+}
+
+#[test]
+fn the_keys_button_works_with_the_mouse() {
+    let (screen, waits, keys, button) = shortcut_page(true);
+    drag(&screen.window, &[button]);
+    screen.draw();
+    screen.press("a");
+    assert_eq!((waits.borrow().as_slice(), keys.borrow().len()), ([true].as_slice(), 1));
+    screen.press(Key::Escape);
+    assert_eq!(*waits.borrow(), [true, false]);
+    // Empty space, the switch in the first row, and another tab.
+    for elsewhere in [(600.0, 600.0), (950.0, 137.0), (118.0, 24.0)] {
+        waits.borrow_mut().clear();
+        drag(&screen.window, &[button]);
+        screen.draw();
+        drag(&screen.window, &[elsewhere]);
+        screen.draw();
+        assert_eq!(*waits.borrow(), [true, false], "{elsewhere:?}");
+    }
+}
+
+#[test]
+fn while_waiting_space_is_a_key_and_a_held_key_or_shift_is_not() {
+    let (screen, waits, keys, button) = shortcut_page(true);
+    drag(&screen.window, &[button]);
+    screen.draw();
+    for text in [Key::Return.into(), slint::SharedString::from(" ")] {
+        screen.window.dispatch_event(WindowEvent::KeyPressRepeated { text });
+    }
+    for held in [Key::Shift, Key::Control, Key::Alt] {
+        screen.press(held);
+    }
+    assert!(keys.borrow().is_empty());
+    screen.press(" ");
+    assert_eq!((waits.borrow().as_slice(), keys.borrow().len()), ([true].as_slice(), 1));
+}
+
+#[test]
+fn the_keys_cannot_be_changed_while_off() {
+    let (screen, waits, _, button) = shortcut_page(false);
+    let on: Seen<bool> = seen!(screen, on_set_quick_on, on);
+    drag(&screen.window, &[button]);
+    click_all_over(&screen, 1000, 700);
+    assert!(waits.borrow().is_empty());
+    assert_eq!(*on.borrow(), [true]);
+}
