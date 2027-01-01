@@ -3,7 +3,8 @@
 # First: cargo build --release
 # -Pictures <folder> also saves a picture of each situation, as proof that the clicks arrived.
 # -Online also looks for a new version once. Without it, nothing contacts the internet.
-param([int]$Seconds = 5, [string]$Pictures, [switch]$Online)
+# -EyeBreak also measures two eye breaks. They turn every screen black for a few seconds each.
+param([int]$Seconds = 5, [string]$Pictures, [switch]$Online, [switch]$EyeBreak)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 $root = Split-Path $PSScriptRoot
@@ -76,7 +77,7 @@ function Save-Picture([string]$title, [string]$name) {
     $picture.Save("$Pictures\$name.png")
 }
 
-function Measure-App([string]$situation, [double]$memory, [double]$cpu) {
+function Measure-App([string]$situation, [double]$memory, [double]$cpu, [int]$Seconds = $Seconds) {
     Start-Sleep -Milliseconds 1200
     # Cycles, because Windows counts processor time in steps of 15.6 ms: too coarse for a few seconds.
     $start = $end = [uint64]0
@@ -94,6 +95,22 @@ function Measure-App([string]$situation, [double]$memory, [double]$cpu) {
         Limit = "$memory MB, $cpu %"
         Met = $private -lt $memory -and $percent -le $cpu
     }
+}
+
+# On the Focus page: opens the times and clicks "Preview".
+function Start-EyeBreak {
+    Send-Click 'Tasksteady' 230 386
+    Start-Sleep -Milliseconds 400
+    Send-Click 'Tasksteady' 305 528
+}
+
+function Measure-EyeBreak([string]$situation, [double]$memory) {
+    $null = Get-AppWindow 'Tasksteady eye break'
+    # The warning stays for 5 seconds.
+    Measure-App "$situation, eye break warning" $memory 1 2
+    $null = Get-AppWindow 'Tasksteady dark screen'
+    Measure-App "$situation, screens black" $memory 1
+    Send-Click 'Tasksteady dark screen' 9 9
 }
 
 $megahertz = (Get-CimInstance Win32_Processor | Select-Object -First 1).MaxClockSpeed
@@ -121,6 +138,11 @@ try {
             Measure-App 'Timer running, after looking for a new version' 25 1
             Save-Picture 'Tasksteady' 'Updates'
         }
+        # Every later row runs with eye breaks switched on.
+        if ($tab[0] -eq 'Focus') {
+            Send-Click 'Tasksteady' 280 92
+            if ($EyeBreak) { Start-EyeBreak; Measure-EyeBreak 'Focus open' 25 }
+        }
         # Floats the first note.
         if ($tab[0] -eq 'Notes') { Send-Click 'Tasksteady' 604 123; $null = Get-AppWindow 'Tasksteady note' }
     }
@@ -134,7 +156,9 @@ try {
         if ([Measure.Win]::Find($app.Id, 'Tasksteady list') -ne [IntPtr]::Zero) { break }
     }
     $null = Get-AppWindow 'Tasksteady list'
+    if ($EyeBreak) { Send-Click 'Tasksteady' 253 24; Start-EyeBreak }
     $null = [Measure.Win]::PostMessageW((Get-AppWindow 'Tasksteady'), 0x10, [IntPtr]0, [IntPtr]0)
+    if ($EyeBreak) { Measure-EyeBreak 'Main closed' 15 }
     Measure-App 'Timer running, list and note floating, main closed' 15 0.5
     Save-Picture 'Tasksteady list' 'list'
     Save-Picture 'Tasksteady note' 'note'
