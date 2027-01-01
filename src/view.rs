@@ -1,6 +1,6 @@
 //! Turns stored data into the rows the windows show.
 
-use crate::{AxisMark, Bar, BookRow, CheckRow, Date, DayPoint, Figure, GoalRow, ListRow, Mark, NoteRow, PinRow, RoutineRow, SessionRow, SubjectRow, TaskRow, WeekLine};
+use crate::{AxisMark, Bar, BookRow, CheckRow, CopyRow, Date, DayPoint, Figure, GoalRow, ListRow, Mark, NoteRow, PinRow, RoutineRow, SessionRow, SubjectRow, TaskRow, WeekLine};
 use chrono::{Datelike, Days, Months, NaiveDateTime, TimeDelta};
 use tasksteady::day::{Day, Quarter, logical_day, week_start};
 use tasksteady::db::Db;
@@ -671,6 +671,22 @@ pub fn note_rows(all: &[notes::Note], today: Day, local: impl Fn(i64) -> NaiveDa
     all.iter().map(row).collect()
 }
 
+/// When a copy was written. The same day of an earlier year could be meant after a long time.
+pub fn copy_text(at: NaiveDateTime, today: Day) -> String {
+    let long_ago = today - at.date() > TimeDelta::days(300);
+    at.format(if long_ago { "%-d %B %Y, %H:%M" } else { "%-d %B, %H:%M" }).to_string()
+}
+
+pub fn copy_row(day: Day, written: Option<std::time::SystemTime>, today: Day) -> CopyRow {
+    let written = written.map(|at| chrono::DateTime::<chrono::Local>::from(at).naive_local());
+    // A time from another day is not when the copy was made, but when its file was last moved or restored.
+    let text = match written.filter(|at| logical_day(*at) == day) {
+        Some(at) => copy_text(at, today),
+        None => day.format("%-d %B %Y").to_string(),
+    };
+    CopyRow { day: day.to_string().into(), text: text.into() }
+}
+
 /// How the quick add shortcut is doing. The last three wait for new keys.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Quick {
@@ -1068,5 +1084,15 @@ mod tests {
         assert_eq!(quick_tray(Quick::Ours, keys), "Quick add\tCtrl+Shift+Space");
         assert_eq!(quick_tray(Quick::Off, keys), "Quick add");
         assert_eq!(quick_tray(Quick::Taken, keys), "Quick add (shortcut in use by another app)");
+    }
+
+    #[test]
+    fn a_copy_shows_its_day_and_time() {
+        let d = |y, m, d| Day::from_ymd_opt(y, m, d).unwrap();
+        let today = d(2027, 1, 1);
+        assert_eq!(copy_text(d(2026, 12, 30).and_hms_opt(8, 12, 0).unwrap(), today), "30 December, 08:12");
+        assert_eq!(copy_text(d(2025, 12, 30).and_hms_opt(8, 12, 0).unwrap(), today), "30 December 2025, 08:12");
+        // The file was written anew later, for example by a sync tool: only its name is right.
+        assert_eq!(copy_row(d(2026, 11, 17), Some(std::time::SystemTime::now()), today).text, "17 November 2026");
     }
 }

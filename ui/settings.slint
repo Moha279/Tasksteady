@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { Data, Act } from "data.slint";
+import { Data, Act, CopyRow } from "data.slint";
 import { Keyboard, Press, Label, Button, Panel, Divider, Toggle } from "parts.slint";
 
 // One setting: its name, what it means, and its control on the right.
@@ -32,10 +32,10 @@ component SettingRow inherits VerticalLayout {
 // keys like any other.
 component KeysButton inherits Rectangle {
     in property <bool> enabled;
-    min-width: 150px;
+    width: 170px;
     height: 30px;
     border-radius: 5px;
-    border-width: Data.quick-waiting || focus.has-focus ? 2px : 0px;
+    border-width: root.enabled && (Data.quick-waiting || focus.has-focus) ? 2px : 0px;
     border-color: Theme.kept;
     background: Data.quick-waiting ? Theme.paper : touch.has-hover ? Theme.tint-hover : Theme.tint;
     opacity: root.enabled ? 1 : 0.5;
@@ -119,6 +119,61 @@ component General inherits VerticalLayout {
     }
 }
 
+component Files inherits VerticalLayout {
+    property <bool> choosing;
+    // Kept by its day, because the list can grow while this is open.
+    property <CopyRow> chosen;
+    spacing: 8px;
+    if !root.choosing: VerticalLayout {
+        spacing: 10px;
+        SettingRow {
+            title: "Your data";
+            text: "One file on this PC. It is never uploaded.";
+            Button { text: "Open folder"; clicked => { Act.open-folder(); } }
+        }
+        SettingRow {
+            title: "Copies";
+            text: "Made every day. The newest seven are kept.";
+            Button { text: "Copy now"; clicked => { Act.copy-now(); } }
+        }
+        SettingRow {
+            title: "Go back";
+            text: Data.copies.length == 0 ? "There is no copy yet." : "Return to how everything was on an earlier day";
+            if Data.copies.length > 0: Button { text: "Choose a day"; clicked => { root.chosen = { day: "", text: "" }; root.choosing = true; } }
+        }
+    }
+    if root.choosing: VerticalLayout {
+        spacing: 8px;
+        Label { height: 22px; text: "Go back to which day?"; font-weight: 600; }
+        VerticalLayout {
+            spacing: 2px;
+            for copy in Data.copies: Press {
+                label: copy.text;
+                accessible-role: radio-button;
+                accessible-checkable: true;
+                accessible-checked: root.chosen.day == copy.day;
+                height: 32px;
+                background: root.chosen.day == copy.day ? Theme.tint : self.hover ? Theme.ground : transparent;
+                clicked => { root.chosen = copy; }
+                Label { x: 10px; width: parent.width - 20px; height: 100%; text: copy.text; font-weight: root.chosen.day == copy.day ? 700 : 500; }
+            }
+        }
+        Text {
+            height: 36px;
+            text: root.chosen.day == "" ? "" : "Everything returns to how it was on " + root.chosen.text + ". What you have now is kept in its own file, so nothing is lost. Tasksteady closes and opens again.";
+            color: Theme.soft;
+            font-size: 12.5px;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            Button { text: "Go back"; main: true; enabled: root.chosen.day != ""; opacity: self.enabled ? 1 : 0.5; clicked => { Act.go-back(root.chosen.day); } }
+            Button { text: "Cancel"; clicked => { root.choosing = false; } }
+        }
+    }
+}
+
 component About inherits VerticalLayout {
     spacing: 10px;
     SettingRow {
@@ -168,6 +223,7 @@ export component Settings inherits HorizontalLayout {
             alignment: start;
             padding-top: 6px;
             if Data.settings-part == 0: General { }
+            if Data.settings-part == 1: Files { }
             if Data.settings-part == 3: About { }
         }
     }

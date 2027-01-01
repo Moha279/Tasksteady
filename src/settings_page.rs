@@ -4,11 +4,12 @@ use crate::app::{App, on};
 use crate::main_window::Main;
 use crate::view::{self, Quick};
 use crate::{Act, Data, win};
-use slint::Global;
+use slint::{Global, ModelRc, VecModel};
 use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::rc::Rc;
-use tasksteady::settings;
+use tasksteady::focus::Phase;
+use tasksteady::{db, settings};
 use tasksteady::shortcut::Keys;
 
 const SOURCE: &str = "https://github.com/Moha279/Tasksteady";
@@ -24,6 +25,8 @@ impl App {
         data.set_autostart(win::autostart_enabled());
         self.show_keys(&data);
         data.set_sound(settings::flag(&self.db, "sound")? != Some(false));
+        let copies = db::copy_list(&self.db_path).into_iter().map(|(day, at)| view::copy_row(day, at, self.day.get()));
+        data.set_copies(ModelRc::new(VecModel::from_iter(copies)));
         data.set_version(env!("CARGO_PKG_VERSION").into());
         data.set_licences(licences().is_some());
         Ok(())
@@ -41,12 +44,41 @@ impl App {
         });
         on!(self, act, on_wait_for_keys, |app, on| app.wait_for_keys(on));
         on!(self, act, on_keys_pressed, |app| app.keys_pressed());
+        on!(self, act, on_open_folder, |app| {
+            let file = std::path::absolute(&app.db_path).unwrap_or_else(|_| app.db_path.clone());
+            app.open_outside(file.parent().unwrap_or(&file).as_os_str());
+        });
+        on!(self, act, on_copy_now, |app| {
+            if app.check(db::copy_now(&app.db, &app.db_path, app.day.get())).is_some() {
+                app.say("Copied. The newest copy is from now.");
+            }
+            app.refresh_main();
+        });
+        on!(self, act, on_go_back, |app, day| app.go_back(&day));
         on!(self, act, on_open_source, |app| app.open_outside(SOURCE.as_ref()));
         on!(self, act, on_open_licences, |app| {
             if let Some(file) = licences() {
                 app.open_outside(file.as_os_str());
             }
         });
+    }
+
+    /// Starts Tasksteady once more and closes this one. The new one puts the copy in place, because only then
+    /// the data file is surely closed. If it cannot start, nothing has changed.
+    fn go_back(self: &Rc<Self>, day: &str) {
+        if matches!(self.timer.borrow().phase(), Phase::Running | Phase::Paused | Phase::Break) {
+            return self.say("Stop the running session first.");
+        }
+        let started = std::env::current_exe().and_then(|program| {
+            std::process::Command::new(program).args([crate::GO_BACK, day, &std::process::id().to_string()]).spawn()
+        });
+        match started {
+            Ok(next) => {
+                win::let_to_front(next.id());
+                let _ = slint::quit_event_loop();
+            }
+            Err(e) => self.say(&format!("Tasksteady could not start again, so nothing was changed: {e}")),
+        }
     }
 
     // ---- the quick add shortcut

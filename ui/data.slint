@@ -33,6 +33,9 @@ export struct AxisMark { at: float, text: string, now: bool }
 export struct Figure { value: string, unit: string, words: string }
 export struct NoteRow { id: int, title: string, text: string, at: string }
 
+// A daily copy: its day as the data file names it, and the words on screen.
+export struct CopyRow { day: string, text: string }
+
 export global Data {
     // 0 Today, 1 Tasks, 2 Routines, 3 Goals, 4 Home, 5 Focus, 6 Notes, 7 Settings. The numbers are stored, so they do not follow the order on screen.
     in-out property <int> tab: 4;
@@ -97,6 +100,8 @@ export global Data {
     in property <string> quick-words;
     // The words tell about a problem.
     in property <bool> quick-bad;
+    // Newest first.
+    in property <[CopyRow]> copies;
     in property <string> version;
     // The list of licences is beside the program.
     in property <bool> licences;
@@ -184,6 +189,9 @@ export global Act {
     callback set-quick-on(on: bool);
     callback wait-for-keys(on: bool);
     callback keys-pressed();
+    callback open-folder();
+    callback copy-now();
+    callback go-back(day: string);
     callback open-source();
     callback open-licences();
 

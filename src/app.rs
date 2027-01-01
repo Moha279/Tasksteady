@@ -30,7 +30,7 @@ pub enum Gone {
 
 pub struct App {
     pub db: Db,
-    db_path: PathBuf,
+    pub db_path: PathBuf,
     pub timer: RefCell<focus::Timer>,
     pub window: TimerWindow,
     /// What the next session is for, chosen on the Focus page.
