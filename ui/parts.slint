@@ -32,6 +32,7 @@ export component Press inherits Rectangle {
     out property <bool> hover: touch.has-hover;
     out property <bool> has-keyboard: focus.has-focus;
     callback clicked();
+    forward-focus: focus;
     accessible-role: button;
     accessible-label: root.label;
     accessible-enabled: root.enabled;

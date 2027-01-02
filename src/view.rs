@@ -18,6 +18,8 @@ pub const INBOX: i32 = 0;
 pub const NEXT7: i32 = -1;
 pub const DONE: i32 = -2;
 pub const TRASH: i32 = -3;
+/// The four boxes.
+pub const PRIORITIES: i32 = -4;
 
 pub fn to_date(day: Day) -> Date {
     Date { year: day.year(), month: day.month() as i32, day: day.day() as i32 }
@@ -49,7 +51,7 @@ pub fn day_text(day: Day, today: Day) -> String {
     }
 }
 
-fn task_row(t: &Task, today: Day) -> TaskRow {
+pub fn task_row(t: &Task, today: Day) -> TaskRow {
     let done = t.done_day.is_some();
     let due = |d| if d < today && !done { format!("Overdue, {}", day_text(d, today)) } else { day_text(d, today) };
     TaskRow {
@@ -83,7 +85,7 @@ pub fn list_rows(db: &Db, today: Day) -> Result<Vec<ListRow>> {
         let count = if key >= NEXT7 { tasks::in_list(db, &list_ref(key), today)?.len() as i32 } else { 0 };
         Ok(ListRow { key, title: title.into(), heading: heading.into(), count, ..Default::default() })
     };
-    let mut rows = vec![row(INBOX, "Inbox", "")?, row(NEXT7, "Next 7 days", "")?];
+    let mut rows = vec![row(PRIORITIES, "Priorities", "")?, row(INBOX, "Inbox", "")?, row(NEXT7, "Next 7 days", "")?];
     let own = tasks::lists(db)?;
     if own.is_empty() {
         rows.push(ListRow { heading: "My lists".into(), ..Default::default() });
@@ -427,7 +429,7 @@ pub fn time_text(minutes: u32) -> String {
 }
 
 /// Hours and minutes in the narrow space above a bar: 2:05.
-fn hours(minutes: u32) -> String {
+pub fn hours(minutes: u32) -> String {
     format!("{}:{:02}", minutes / 60, minutes % 60)
 }
 
@@ -830,7 +832,7 @@ mod tests {
             tasks::add(&db, &TaskInput { title: title.into(), quadrant, list_id, due, goal_id: None }).unwrap();
         }
         for id in [1, 3] {
-            tasks::set_star(&db, id, true, day).unwrap();
+            tasks::set_star(&db, id, true).unwrap();
         }
         db
     }
@@ -882,6 +884,7 @@ mod tests {
         let rows = list_rows(&db, feb(11)).unwrap();
         let shown: Vec<_> = rows.iter().map(|r| (r.key, r.title.as_str(), r.heading.as_str(), r.count)).collect();
         let expected = [
+            (PRIORITIES, "Priorities", "", 0),
             (INBOX, "Inbox", "", 6),
             (NEXT7, "Next 7 days", "", 5),
             (1, "Study", "My lists", 1),
@@ -891,7 +894,7 @@ mod tests {
         assert_eq!(shown, expected);
         tasks::delete_list(&db, 1).unwrap();
         let rows = list_rows(&db, feb(11)).unwrap();
-        assert_eq!((rows[2].title.as_str(), rows[2].heading.as_str()), ("", "My lists"), "Add list stays reachable");
+        assert_eq!((rows[3].title.as_str(), rows[3].heading.as_str()), ("", "My lists"), "Add list stays reachable");
     }
 
     #[test]

@@ -74,6 +74,10 @@ pub fn in_quarter(db: &Db, q: Quarter) -> Result<Vec<Goal>> {
     query.query_map(params![q.year, q.q], read)?.collect()
 }
 
+pub fn all(db: &Db) -> Result<Vec<Goal>> {
+    db.conn.prepare_cached(COLUMNS)?.query_map([], read)?.collect()
+}
+
 pub fn open_goals(db: &Db) -> Result<Vec<Goal>> {
     let mut query = db.conn.prepare_cached(&format!("{COLUMNS} WHERE done_day IS NULL ORDER BY year, quarter, id"))?;
     query.query_map([], read)?.collect()

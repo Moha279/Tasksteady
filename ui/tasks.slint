@@ -1,6 +1,7 @@
 import { ListView } from "std-widgets.slint";
 import { Theme, Icons } from "theme.slint";
 import { Data, Act, FormKind, ListRow } from "data.slint";
+import { Priorities } from "priorities.slint";
 import { Keyboard, Press, GroupHead, Icon, Label, Small, Panel, Nothing, Divider, Button, IconButton, StarButton, CheckBox, NameButton, LinkButton, Field } from "parts.slint";
 
 component ListButton inherits Press {
@@ -17,7 +18,7 @@ component ListButton inherits Press {
         padding-right: 10px;
         spacing: 9px;
         cross-axis-alignment: center;
-        Icon { commands: root.entry.key == 0 ? Icons.inbox : root.entry.key == -1 ? Icons.calendar : root.entry.key == -2 ? Icons.check : root.entry.key == -3 ? Icons.trash : Icons.list; }
+        Icon { commands: root.entry.key == -4 ? Icons.boxes : root.entry.key == 0 ? Icons.inbox : root.entry.key == -1 ? Icons.calendar : root.entry.key == -2 ? Icons.check : root.entry.key == -3 ? Icons.trash : Icons.list; }
         Label { text: root.entry.title; font-size: 15px; font-weight: root.current ? 700 : 600; horizontal-stretch: 1; min-width: 40px; }
         if root.entry.count > 0: Small { text: root.entry.count; color: Theme.ink; font-size: 13px; font-weight: 600; font-family: Theme.number-font; }
     }
@@ -52,7 +53,8 @@ export component Tasks inherits HorizontalLayout {
             }
         }
     }
-    Panel {
+    if Data.list == -4: Priorities { horizontal-stretch: 1; }
+    if Data.list != -4: Panel {
         heading: Data.list-title;
         horizontal-stretch: 1;
         note: Data.list == -3 ? "Deleted forever after 30 days" : Data.list == -2 && Data.tasks.length >= 500 ? "Showing the newest 500" : "";

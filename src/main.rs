@@ -11,6 +11,7 @@ mod pinned;
 mod quickadd;
 mod settings_page;
 mod tips;
+mod today;
 #[cfg(test)]
 mod ui_tests;
 mod view;

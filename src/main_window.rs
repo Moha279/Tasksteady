@@ -2,8 +2,8 @@
 //! Home, Focus and Notes have their own files for what goes beyond that.
 
 use crate::app::{App, Gone, on, when_created};
-use crate::{Act, Data, Date, Form, FormKind, MainWindow, view, win};
-use crate::{BookRow, CheckRow, CopyRow, GoalRow, ListRow, NoteRow, PinRow, QuarterRow, RoutineRow, SessionRow, SubjectRow, TaskRow, WeekLine};
+use crate::{Act, Data, Date, Form, FormKind, MainWindow, TodayKind, today, view, win};
+use crate::{BookRow, CheckRow, CopyRow, GoalRow, ListRow, NoteRow, PinRow, QuarterRow, SessionRow, SubjectRow, TaskRow, TodayGoal, TodayLine, TodayRow, WeekLine};
 use chrono::{Datelike, Days};
 use tasksteady::day::{Day, Quarter};
 use tasksteady::db::Db;
@@ -28,6 +28,10 @@ pub const SETTINGS: i32 = 7;
 pub struct Place {
     pub tab: Cell<i32>,
     pub list: Cell<i32>,
+    /// Today shows suggestions.
+    choosing: Cell<bool>,
+    /// The task in the form gets a star.
+    for_today: Cell<bool>,
     year: Cell<i32>,
     picked: Cell<Option<Day>>,
     /// Home shows a month, not a week.
@@ -41,7 +45,9 @@ impl Place {
     pub fn new(today: Day) -> Self {
         Place {
             tab: Cell::new(HOME),
-            list: Cell::new(view::INBOX),
+            list: Cell::new(view::PRIORITIES),
+            choosing: Cell::new(false),
+            for_today: Cell::new(false),
             year: Cell::new(today.year()),
             picked: Cell::new(None),
             month: Cell::new(false),
@@ -69,7 +75,9 @@ struct Choices {
 
 pub struct Main {
     pub window: MainWindow,
-    routines: Rows<RoutineRow>,
+    pub today_rows: Rows<TodayRow>,
+    today_goals: Rows<TodayGoal>,
+    today_lines: Rows<TodayLine>,
     boxes: [Rows<TaskRow>; 4],
     lists: Rows<ListRow>,
     tasks: Rows<TaskRow>,
@@ -166,7 +174,9 @@ impl App {
             window.set_picture(crate::app::icon(64));
             crate::tips::connect(&window);
             let main = Main {
-                routines: Rows::default(),
+                today_rows: Rows::default(),
+                today_goals: Rows::default(),
+                today_lines: Rows::default(),
                 boxes: Default::default(),
                 lists: Rows::default(),
                 tasks: Rows::default(),
@@ -234,10 +244,13 @@ impl App {
                 data.set_date(view::long_date(today).into());
                 data.set_kept(score.kept as i32);
                 data.set_planned(score.planned as i32);
-                sync(&main.routines, view::fold(view::routine_rows(db, today)?, closed));
-                for (model, rows) in main.boxes.iter().zip(view::boxes(db, today)?) {
-                    sync(model, rows);
-                }
+                data.set_today_words(today::summary(&score).into());
+                data.set_choosing(place.choosing.get());
+                let page = today::page(db, today, place.choosing.get(), closed)?;
+                data.set_today_height(page.height);
+                sync(&main.today_rows, page.rows);
+                sync(&main.today_goals, page.goals);
+                sync(&main.today_lines, page.lines);
             }
             1 => {
                 let lists = view::list_rows(db, today)?;
@@ -246,7 +259,13 @@ impl App {
                 place.list.set(key);
                 data.set_list(key);
                 data.set_list_title(title);
-                sync(&main.tasks, view::task_rows(db, key, today)?);
+                if key == view::PRIORITIES {
+                    for (model, rows) in main.boxes.iter().zip(view::boxes(db, today)?) {
+                        sync(model, rows);
+                    }
+                } else {
+                    sync(&main.tasks, view::task_rows(db, key, today)?);
+                }
                 sync(&main.lists, view::fold(lists, closed));
             }
             2 => {
@@ -326,11 +345,15 @@ impl App {
         self.message.start(slint::TimerMode::SingleShot, std::time::Duration::from_secs(5), move || {
             let Some(app) = weak.upgrade() else { return };
             app.gone.take();
-            if let Some(main) = &*app.main.borrow() {
-                Data::get(&main.window).set_message("".into());
-                Data::get(&main.window).set_answer("".into());
-            }
+            app.close_message();
         });
+    }
+
+    pub fn close_message(&self) {
+        if let Some(main) = &*self.main.borrow() {
+            Data::get(&main.window).set_message("".into());
+            Data::get(&main.window).set_answer("".into());
+        }
     }
 
     /// The line with a button that brings `gone` back.
@@ -349,6 +372,7 @@ impl App {
         let act = Act::get(window);
         on!(self, act, on_tab, |app, tab| {
             app.place.tab.set(tab);
+            app.place.choosing.set(false);
             app.wait_for_keys(false);
             app.check_day();
             app.refresh_main();
@@ -365,6 +389,21 @@ impl App {
         on!(self, act, on_add_line, |app, text| app.add_line(&text));
         on!(self, act, on_finish_task, |app, id, done| app.finish_task(id as i64, done));
         on!(self, act, on_star, |app, id, star| app.star(id as i64, star));
+        on!(self, act, on_suggest, |app, on, keys| app.suggest(on, keys));
+        on!(self, act, on_pick_task, |app, id, keys| {
+            app.star(id as i64, true);
+            app.keyboard_to_today(keys);
+        });
+        on!(self, act, on_new_today, |app| {
+            app.open_form(FormKind::Task, 0, 0);
+            app.place.for_today.set(true);
+        });
+        on!(self, act, on_show_due, |app| {
+            app.place.tab.set(1);
+            app.place.list.set(view::NEXT7);
+            app.refresh_main();
+        });
+        on!(self, act, on_tomorrow, |app, id| app.move_to_tomorrow(id as i64));
         on!(self, act, on_focus_task, |app, id| app.focus_task(id as i64));
         on!(self, act, on_restore, |app, id| app.change(tasks::restore(&app.db, id as i64)));
         act.on_carry(|id| {
@@ -374,7 +413,7 @@ impl App {
         });
         on!(self, act, on_drop_task, |app, data, quadrant| {
             if let Some(id) = data.user_data().and_then(|id| id.downcast_ref::<i64>().copied()) {
-                app.change(tasks::set_quadrant(&app.db, id, quadrant as u8));
+                app.move_to_box(id, quadrant as u8);
             }
         });
         on!(self, act, on_show_month, |app, on| {
@@ -487,14 +526,45 @@ impl App {
     }
 
     pub fn finish_task(self: &Rc<Self>, id: i64, done: bool) {
-        self.change(tasks::set_done(&self.db, id, done.then_some(self.day.get())));
+        if self.check(tasks::set_done(&self.db, id, done.then_some(self.day.get()))).is_some() && done {
+            self.offer("Task done", Gone::Done(id), "Undo");
+        }
+        self.refresh();
+    }
+
+    fn move_to_box(self: &Rc<Self>, id: i64, quadrant: u8) {
+        let Some(Some(old)) = self.check(tasks::get(&self.db, id)) else { return };
+        if old.quadrant != quadrant && self.check(tasks::set_quadrant(&self.db, id, quadrant)).is_some() {
+            let name = self.main.borrow().as_ref().and_then(|m| Data::get(&m.window).get_priorities().row_data(quadrant as usize - 1));
+            self.offer(&format!("Moved to {}", name.unwrap_or_default()), Gone::Box(id, old.quadrant), "Undo");
+        }
+        self.refresh();
+    }
+
+    fn suggest(self: &Rc<Self>, on: bool, keys: bool) {
+        self.place.choosing.set(on);
+        self.refresh_main();
+        self.keyboard_to_today(keys);
+    }
+
+    /// The row that had the keyboard may be gone. It goes on at the first suggestion, or at the button that opens them.
+    fn keyboard_to_today(&self, keys: bool) {
+        if let Some(main) = self.main.borrow().as_ref().filter(|_| keys) {
+            let place = main.today_rows.iter().position(|r| matches!(r.kind, TodayKind::Option | TodayKind::Choose | TodayKind::ChooserEnd));
+            Data::get(&main.window).set_today_focus(place.map_or(-1, |i| i as i32));
+        }
+    }
+
+    pub fn move_to_tomorrow(self: &Rc<Self>, id: i64) {
+        let Some(Some(old)) = self.check(tasks::get(&self.db, id)) else { return };
+        if self.check(tasks::set_due(&self.db, id, Some(self.day.get() + Days::new(1)))).is_some() {
+            self.offer("Moved to tomorrow", Gone::Due(id, old.due), "Undo");
+        }
+        self.refresh();
     }
 
     fn star(self: &Rc<Self>, id: i64, on: bool) {
-        if self.check(tasks::set_star(&self.db, id, on, self.day.get())) == Some(false) {
-            self.say("You already have 3 starred tasks for today. Unstar one first.");
-        }
-        self.refresh();
+        self.change(tasks::set_star(&self.db, id, on));
     }
 
     pub fn focus_task(self: &Rc<Self>, id: i64) {
@@ -542,6 +612,7 @@ impl App {
 
     /// `id` is 0 for something new. `preset` is what the button that was pressed belongs to.
     pub fn open_form(self: &Rc<Self>, kind: FormKind, id: i64, preset: i32) {
+        self.place.for_today.set(false);
         if let Some(main) = &*self.main.borrow()
             && self.check(self.fill_form(main, kind, id, preset)).is_some()
         {
@@ -697,14 +768,17 @@ impl App {
                 Err(Refusal::Failed(e)) => Err(e),
             }
         };
-        if let Some(message) = self.check(answer) {
+        if let Some((message, gone)) = self.check(answer) {
             self.close_form();
-            self.say(&message);
+            match gone {
+                Some(gone) => self.offer(&message, gone, "Undo"),
+                None => self.say(&message),
+            }
         }
     }
 
-    /// Saves what the form holds. Returns the line to show.
-    fn save_answers(&self, main: &Main) -> Result<String, Refusal> {
+    /// Saves what the form holds. Returns the line to show, and what Undo takes back.
+    fn save_answers(&self, main: &Main) -> Result<(String, Option<Gone>), Refusal> {
         let (db, today) = (&self.db, self.day.get());
         let form = Form::get(&main.window);
         let choices = main.choices.borrow();
@@ -719,12 +793,15 @@ impl App {
             };
             let Some(book) = chosen(&choices.books, 0) else { return say("This book no longer exists.") };
             let title = self.find_book(book)?.map(|b| b.title).unwrap_or_default();
+            let before = reading::before(db, book, today)?;
             let logged = reading::log_pages(db, book, pages, today)?;
-            return Ok(match logged {
+            let message = match logged {
                 Logged { finished: true, .. } => format!("Finished {title}"),
-                Logged { added: 0, .. } => format!("{title} is already finished"),
-                Logged { added, .. } => format!("Logged {added} pages of {title}"),
-            });
+                Logged { added: 0, .. } => return Ok((format!("{title} is already finished"), None)),
+                Logged { added: 1, .. } => "1 page logged".into(),
+                Logged { added, .. } => format!("{added} pages logged"),
+            };
+            return Ok((message, Some(Gone::Pages(before, logged.added))));
         }
 
         let Some(title) = clean_title(&form.get_name()) else { return say("Enter a name.") };
@@ -739,7 +816,8 @@ impl App {
                     goal_id: chosen(&choices.goals, form.get_goal()),
                 };
                 if id == 0 {
-                    tasks::add(db, &task)?;
+                    let id = tasks::add(db, &task)?;
+                    tasks::set_star(db, id, self.place.for_today.get())?;
                 } else {
                     let before = tasks::get(db, id)?.and_then(|t| t.goal_id);
                     tasks::update(db, id, &task)?;
@@ -790,7 +868,7 @@ impl App {
                 if id == 0 {
                     reading::add_book(db, &NewBook { title, total, page, per_day }, today)?;
                 } else if reading::change_book(db, id, &title, total, page, today)?.finished {
-                    return Ok(format!("Finished {title}"));
+                    return Ok((format!("Finished {title}"), None));
                 }
             }
             FormKind::Goal => {
@@ -817,7 +895,7 @@ impl App {
             FormKind::List => self.place.list.set(tasks::add_list(db, &title)? as i32),
             FormKind::LogPages => {}
         }
-        Ok(message)
+        Ok((message, None))
     }
 
     /// The first goal of a task or routine also gets the focus time from before, and the session on the clock.
@@ -839,6 +917,7 @@ impl App {
             (form.get_kind(), form.get_id() as i64)
         };
         let (db, today) = (&self.db, self.day.get());
+        let star = kind == FormKind::Task && self.check(tasks::get(db, id)).flatten().is_some_and(|t| t.star);
         let result = match kind {
             FormKind::Task => tasks::delete(db, id, today),
             FormKind::Routine => routines::delete(db, id),
@@ -852,7 +931,7 @@ impl App {
         if self.check(result).is_some() {
             self.close_form();
             self.say(match kind {
-                FormKind::Task => "Moved to Trash",
+                FormKind::Task => return self.offer("Moved to Trash", Gone::Trash(id, star), "Undo"),
                 FormKind::List => "Deleted. Its tasks are in Inbox, and its hours still count in All focus.",
                 _ => "Deleted",
             });
@@ -875,7 +954,9 @@ impl From<rusqlite::Error> for Refusal {
 impl Main {
     fn show_models(&self) {
         let data = Data::get(&self.window);
-        data.set_routines(self.routines.clone().into());
+        data.set_today_rows(self.today_rows.clone().into());
+        data.set_today_goals(self.today_goals.clone().into());
+        data.set_today_lines(self.today_lines.clone().into());
         let boxes = self.boxes.iter().map(|b| ModelRc::from(b.clone()));
         data.set_boxes(ModelRc::new(VecModel::from_iter(boxes)));
         data.set_lists(self.lists.clone().into());
@@ -911,6 +992,31 @@ mod tests {
         Form::get(&app.main.borrow().as_ref().unwrap().window).set_goal(1);
         app.save_form();
         assert_eq!(app.timer.borrow().target().unwrap().goal_id, Some(goal));
+    }
+
+    #[test]
+    fn undo_takes_back_only_what_was_done() {
+        let app = crate::ui_tests::headless_app("undo-tasks");
+        let task = TaskInput { title: "Buy running shoes".into(), quadrant: 2, list_id: None, due: None, goal_id: None };
+        let id = tasks::add(&app.db, &task).unwrap();
+        tasks::set_star(&app.db, id, true).unwrap();
+        let old = || tasks::get(&app.db, id).unwrap().unwrap();
+        let first = old();
+        app.open_main();
+        app.open_form(FormKind::Task, id, 0);
+        let acts: [fn(&Rc<App>, i64); 4] =
+            [|app, id| app.finish_task(id, true), |app, id| app.move_to_box(id, 4), App::move_to_tomorrow, |app, _| app.delete_form()];
+        for act in acts {
+            tasks::update(&app.db, id, &task).unwrap();
+            act(&app, id);
+            assert_ne!(old(), first);
+            // Something else changes before the click on Undo.
+            app.db.conn.execute("UPDATE task SET title = 'Buy red shoes' WHERE id = ?1", [id]).unwrap();
+            app.undo();
+            assert_eq!(old(), Task { title: "Buy red shoes".into(), ..first.clone() });
+            app.undo();
+            assert_eq!(old().title, "Buy red shoes", "a second click does nothing");
+        }
     }
 
     #[test]

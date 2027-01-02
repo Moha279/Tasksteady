@@ -1,9 +1,11 @@
 //! Runs the real screens without a native window.
 
 use crate::main_window::sync;
-use crate::{Act, Bar, CopyRow, Data, DayPoint, EdgeWindow, EyeWarningWindow, Figure, Form, FormKind, LineKind, MainWindow, NoteRow, SessionRow, NoteWindow, PinnedWindow, SubjectRow, TaskRow, TimerState, TimerWindow};
+use crate::{view, Act, Bar, CopyRow, Data, DayPoint, EdgeWindow, EyeWarningWindow, Figure, Form, FormKind, LineKind, MainWindow, NoteRow, SessionRow, NoteWindow, PinnedWindow, SubjectRow, TaskRow, TimerState, TimerWindow, TodayKind};
 use crate::app::App;
-use tasksteady::{db, notes, settings};
+use tasksteady::db::Db;
+use tasksteady::tasks::{self, TaskInput};
+use tasksteady::{db, goals, notes, settings};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Key, Platform, PointerEventButton, WindowAdapter, WindowEvent};
 use slint::{ComponentHandle, Global, LogicalPosition, Model, ModelRc, PhysicalSize, PlatformError, Rgb8Pixel, VecModel};
@@ -42,6 +44,14 @@ impl Screen {
         window.set_size(PhysicalSize::new(WIDTH as u32, 700));
         window.dispatch_event(WindowEvent::WindowActiveChanged(true));
         let screen = Screen { main, window, pixels: RefCell::new(vec![Rgb8Pixel::default(); WIDTH * 700]) };
+        screen.draw();
+        screen
+    }
+
+    /// The four boxes, with these tasks in the first one.
+    fn boxes(tasks: usize) -> Self {
+        let screen = Self::open(1, tasks);
+        Data::get(&screen.main).set_list(view::PRIORITIES);
         screen.draw();
         screen
     }
@@ -105,27 +115,27 @@ fn shift_tab_goes_back_up_a_long_list() {
 
 #[test]
 fn tab_reaches_every_task_in_a_box() {
-    assert_eq!(Screen::open(0, 12).reached(Key::Tab, 70), 12);
+    assert_eq!(Screen::boxes(12).reached(Key::Tab, 70), 12);
 }
 
 #[test]
 fn pointing_at_a_task_shows_its_play_button() {
-    let screen = Screen::open(0, 1);
+    let screen = Screen::boxes(1);
     // The first box's first row; its play button is left of the star.
-    let play = (570, 135, 30, 50);
+    let play = (570, 105, 30, 32);
     screen.point_at(5.0, 695.0);
     assert_eq!(screen.petrol(play), 0);
-    screen.point_at(400.0, 153.0);
+    screen.point_at(450.0, 121.0);
     assert!(screen.petrol(play) > 10);
 }
 
 #[test]
 fn the_play_button_shows_while_the_keyboard_is_in_its_row() {
-    let screen = Screen::open(0, 1);
+    let screen = Screen::boxes(1);
     let ticked = Rc::new(RefCell::new(false));
     let seen = ticked.clone();
     Act::get(&screen.main).on_finish_task(move |_, _| *seen.borrow_mut() = true);
-    let play = (570, 135, 30, 50);
+    let play = (570, 105, 30, 32);
     screen.point_at(5.0, 695.0);
     for _ in 0..40 {
         screen.press(Key::Tab);
@@ -1186,4 +1196,193 @@ fn settings_fits_the_smallest_window() {
     screen.draw();
     (200..570).step_by(8).for_each(|y| drag(&screen.window, &[(380.0, y as f32)]));
     assert_eq!(news.borrow().len(), 1);
+}
+
+/// The whole app with its main window on this tab, and with what `fill` stores.
+fn app_screen(name: &str, tab: i32, fill: impl Fn(&Db)) -> (Rc<App>, Screen) {
+    let dir = std::env::temp_dir().join(format!("tasksteady-app-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("tasksteady.db");
+    let db = db::open(&path, crate::app::today() - chrono::Days::new(1)).unwrap();
+    settings::set_flag(&db, "quick_add_on", false).unwrap();
+    fill(&db);
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
+    let app = App::start(db, path).unwrap();
+    app.place.tab.set(tab);
+    app.open_main();
+    let main = app.main.borrow().as_ref().unwrap().window.clone_strong();
+    window.set_size(PhysicalSize::new(WIDTH as u32, 700));
+    window.dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let screen = Screen { main, window, pixels: RefCell::new(vec![Rgb8Pixel::default(); WIDTH * 700]) };
+    screen.draw();
+    screen.draw();
+    (app, screen)
+}
+
+fn new_task(db: &Db, title: &str, goal_id: Option<i64>, star: bool) -> i64 {
+    let id = tasks::add(db, &TaskInput { title: title.into(), quadrant: 2, list_id: None, due: None, goal_id }).unwrap();
+    tasks::set_star(db, id, star).unwrap();
+    id
+}
+
+fn new_goal(db: &Db, title: &str) -> i64 {
+    goals::add(db, title, tasksteady::day::Quarter::of(crate::app::today()), None).unwrap()
+}
+
+fn planned(app: &App) -> Vec<String> {
+    tasks::starred(&app.db, app.day.get()).unwrap().into_iter().map(|t| t.title).collect()
+}
+
+#[test]
+fn tab_reaches_every_row_of_today() {
+    let (_app, screen) = app_screen("today-tab", 0, |db| {
+        let goal = new_goal(db, "Run a half marathon");
+        (1..=20).for_each(|i| _ = new_task(db, &format!("Task {i}"), (i == 20).then_some(goal), true));
+    });
+    let seen = Rc::new(RefCell::new(BTreeSet::new()));
+    let found = seen.clone();
+    Act::get(&screen.main).on_edit(move |kind, id| _ = found.borrow_mut().insert((kind as i32, id)));
+    for _ in 0..110 {
+        screen.press(Key::Tab);
+        // Only names, so that nothing is ticked, moved or started.
+        let before = seen.borrow().len();
+        if before < 21 {
+            Act::get(&screen.main).on_finish_task(|_, _| ());
+            Act::get(&screen.main).on_star(|_, _| ());
+            Act::get(&screen.main).on_focus_task(|_| ());
+            Act::get(&screen.main).on_tab(|_| ());
+            Act::get(&screen.main).on_pin(|_| ());
+            Act::get(&screen.main).on_suggest(|_, _| ());
+            Act::get(&screen.main).on_add(|_, _| ());
+            screen.press(Key::Return);
+        }
+    }
+    assert_eq!(seen.borrow().len(), 21, "20 tasks and the goal of the last one");
+}
+
+/// Gives a timer of the page the time to run.
+fn settle(screen: &Screen) {
+    for _ in 0..3 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        screen.draw();
+    }
+}
+
+#[test]
+fn the_chooser_stays_open_after_a_pick() {
+    let (app, screen) = app_screen("today-choose", 0, |db| (1..=3).for_each(|i| _ = new_task(db, &format!("Task {i}"), None, false)));
+    let choosing = || Data::get(&screen.main).get_choosing();
+    Act::get(&screen.main).invoke_suggest(true, true);
+    settle(&screen);
+    for picked in 1..=3 {
+        screen.press(Key::Return);
+        settle(&screen);
+        assert_eq!((planned(&app).len(), choosing()), (picked, true), "Enter adds the next one");
+    }
+    assert!(Data::get(&screen.main).get_today_rows().iter().any(|r| r.kind == TodayKind::Nothing));
+    screen.press(Key::Escape);
+    settle(&screen);
+    assert!(!choosing(), "Escape closes the suggestions");
+    screen.press(Key::Return);
+    assert!(choosing(), "the keyboard is on the button that opens them");
+    Act::get(&screen.main).invoke_tab(1);
+    Act::get(&screen.main).invoke_tab(0);
+    assert!(!choosing(), "another page closes them too");
+}
+
+#[test]
+fn a_new_task_from_the_chooser_is_for_today() {
+    let (app, screen) = app_screen("today-new", 0, |_| ());
+    let form = Form::get(&screen.main);
+    let act = Act::get(&screen.main);
+    act.invoke_new_today();
+    form.invoke_cancel();
+    act.invoke_add(FormKind::Task, 0);
+    form.set_name("Water the plants".into());
+    form.invoke_save();
+    assert!(planned(&app).is_empty(), "an ordinary task after a canceled one");
+    act.invoke_new_today();
+    form.set_name("Call the dentist".into());
+    form.invoke_save();
+    assert_eq!(planned(&app), ["Call the dentist"]);
+}
+
+/// Where a colour begins and ends from left to right: x and the middle y of each.
+fn ends(screen: &Screen, colour: (u8, u8, u8), xs: std::ops::Range<usize>) -> Option<[(usize, f32); 2]> {
+    let pixels = screen.pixels.borrow();
+    let near = |p: Rgb8Pixel| p.r.abs_diff(colour.0) < 12 && p.g.abs_diff(colour.1) < 12 && p.b.abs_diff(colour.2) < 12;
+    let mut found = xs.filter_map(|x| {
+        let ys: Vec<usize> = (60..690).filter(|y| near(pixels[y * WIDTH + x])).collect();
+        (!ys.is_empty()).then(|| (x, ys.iter().sum::<usize>() as f32 / ys.len() as f32))
+    });
+    let first = found.next()?;
+    Some([first, found.next_back().unwrap_or(first)])
+}
+
+#[test]
+fn a_line_is_drawn_from_row_to_goal() {
+    let (_app, screen) = app_screen("today-line", 0, |db| {
+        let goal = new_goal(db, "Run a half marathon");
+        (1..=11).for_each(|i| _ = new_task(db, &format!("Task {i}"), None, true));
+        new_task(db, "Buy running shoes", Some(goal), true);
+        new_task(db, "Sign up", Some(goal), true);
+    });
+    let lines: Vec<_> = Data::get(&screen.main).get_today_lines().iter().collect();
+    assert_eq!(lines.len(), 2);
+    let pale = (171, 178, 227);
+    let full = (0x2e, 0x40, 0xb9);
+    // Only the space between the rows and the goals.
+    let space = 592..668;
+    let check = |place: &str| {
+        let [left, right] = ends(&screen, pale, space.clone()).expect(place);
+        assert!(right.0 - left.0 > 60, "{place}: {left:?} {right:?}");
+        // Two lines leave their rows and meet at the goal.
+        let middle = (lines[0].from + lines[1].from) / 2.0 - lines[0].to;
+        assert!((left.1 - right.1 - middle).abs() < 3.0, "{place}: {left:?} {right:?} {middle}");
+        right
+    };
+    let before = check("as opened");
+    assert!(ends(&screen, full, space.clone()).is_none(), "nothing is done yet");
+    screen.window.dispatch_event(WindowEvent::PointerScrolled { position: LogicalPosition::new(300.0, 400.0), delta_x: 0.0, delta_y: -60.0 });
+    screen.draw();
+    let after = check("scrolled");
+    assert!((before.1 - after.1 - 60.0).abs() < 2.0, "{before:?} {after:?}");
+}
+
+#[test]
+fn a_finished_row_has_its_whole_line_when_the_page_opens() {
+    let (app, screen) = app_screen("today-done", 0, |db| {
+        let id = new_task(db, "Buy running shoes", Some(new_goal(db, "Run a half marathon")), true);
+        tasks::set_done(db, id, Some(crate::app::today())).unwrap();
+    });
+    assert_eq!(planned(&app).len(), 1);
+    let [left, right] = ends(&screen, (0x2e, 0x40, 0xb9), 592..668).expect("the full colour");
+    assert!(right.0 - left.0 > 60, "{left:?} {right:?}");
+}
+
+#[test]
+fn today_fits_the_smallest_window() {
+    let long = "Write the very long report about everything that happened ".repeat(4);
+    let (app, screen) = app_screen("today-small", 0, |db| _ = new_task(db, &long, Some(new_goal(db, &long)), true));
+    screen.window.set_size(PhysicalSize::new(900, 600));
+    screen.draw();
+    for x in (485..620).step_by(5) {
+        drag(&screen.window, &[(x as f32, 171.0)]);
+        if planned(&app).is_empty() {
+            return;
+        }
+    }
+    panic!("the star is out of reach");
+}
+
+#[test]
+fn tasks_opens_with_the_priorities() {
+    let (_app, screen) = app_screen("tasks-first", 1, |db| _ = new_task(db, "Task 1", None, false));
+    let data = Data::get(&screen.main);
+    let first = data.get_lists().row_data(0).unwrap();
+    assert_eq!((first.key, first.title.as_str(), data.get_list()), (view::PRIORITIES, "Priorities", view::PRIORITIES));
+    assert_eq!(data.get_boxes().row_data(1).unwrap().row_count(), 1);
+    Act::get(&screen.main).invoke_open_list(view::INBOX);
+    assert_eq!(data.get_tasks().row_count(), 1, "the lists still fill");
 }
