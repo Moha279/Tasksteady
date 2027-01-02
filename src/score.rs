@@ -49,6 +49,8 @@ pub fn start_day(db: &Db, today: Day) -> Result<()> {
     settings::set(db, "open_day", &today.to_string())?;
     close_gap(db, today)?;
     if ended(db, today)?.is_none() {
+        // A start with the clock set ahead wrote this day already, after the plan of that time.
+        tx.execute("DELETE FROM routine_day WHERE day = ?1 AND amount = 0", [today])?;
         routines::ensure_day(db, today)?;
     }
     tasks::drop_finished_stars(db, today)?;
@@ -292,6 +294,27 @@ mod tests {
         routine(&db, Kind::Tick, EVERY_DAY, feb(10));
         routines::set_tick(&db, id, feb(10), true).unwrap();
         assert_eq!(refresh_today(&db, feb(10)).unwrap(), score(10, 1, 2));
+    }
+
+    #[test]
+    fn days_written_ahead_follow_the_plan_that_holds_when_they_come() {
+        let db = open_memory();
+        let id = routine(&db, Kind::Minutes { target: 30, list_id: None }, EVERY_DAY, feb(8));
+        for day in [8, 20, 9] {
+            start_day(&db, feb(day)).unwrap();
+            refresh_today(&db, feb(day)).unwrap();
+        }
+        let change = |target, weekdays| {
+            let old = routines::get(&db, id).unwrap();
+            routines::update(&db, &routines::Routine { kind: Kind::Minutes { target, list_id: None }, weekdays, ..old }, feb(9)).unwrap();
+        };
+        change(60, EVERY_DAY);
+        start_day(&db, feb(10)).unwrap();
+        assert_eq!(routines::due_on(&db, feb(10)).unwrap()[0].target, 60);
+        // 11 February is a Thursday.
+        change(60, EVERY_DAY & !0b1000);
+        start_day(&db, feb(11)).unwrap();
+        assert!(routines::due_on(&db, feb(11)).unwrap().is_empty());
     }
 
     #[test]

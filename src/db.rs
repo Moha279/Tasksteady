@@ -7,8 +7,14 @@ use std::time::SystemTime;
 pub type Day = chrono::NaiveDate;
 
 const COPIES: usize = 7;
-const VERSION: i64 = 6;
+/// What SQLite keeps beside a data file. It belongs to that file and would spoil another one.
+const SIDE_FILES: [&str; 3] = ["-wal", "-shm", "-journal"];
+const VERSION: i64 = STEPS.len() as i64;
+/// A new file runs all of them, an older one those it does not have yet. A released step never changes, also not
+/// `TABLES`: a new column or table is a new step at the end, which also sets `user_version`.
+const STEPS: [&str; 6] = [TABLES, STEP_2, STEP_3, STEP_4, STEP_5, STEP_6];
 
+/// The tables of version 1. Today's tables are these and every step after them.
 // AUTOINCREMENT: settings and the running timer remember lists and routines by id, so ids are not used twice.
 const TABLES: &str = "
 CREATE TABLE list(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL);
@@ -198,11 +204,19 @@ fn backups(path: &Path) -> PathBuf {
 
 /// The copy to offer when the data cannot be read. One from a day the clock had wrong comes last.
 pub fn newest_copy(path: &Path, today: Day) -> Option<PathBuf> {
-    let mut all = copies(path);
-    all.retain(|copy| fs::metadata(copy).is_ok_and(|file| file.len() > 0));
-    let limit = copy_path(path, today);
-    let past = all.iter().rposition(|p| *p <= limit);
-    past.map(|i| all.swap_remove(i)).or_else(|| all.pop())
+    let mut past = copies(path);
+    let ahead = past.split_off(past.partition_point(|copy| *copy <= copy_path(path, today)));
+    past.into_iter().rev().chain(ahead.into_iter().rev()).find(|copy| is_whole(copy))
+}
+
+fn is_whole(copy: &Path) -> bool {
+    let read = || {
+        let conn = Connection::open_with_flags(copy, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let check: String = conn.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
+        // SQLite takes an empty file for a new database, of version 0.
+        Ok::<_, rusqlite::Error>(check == "ok" && conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? > 0)
+    };
+    read().unwrap_or(false)
 }
 
 /// FNV-1a 64-bit hash: the same in every build, so copies of the app and the installer agree on object names.
@@ -213,6 +227,8 @@ pub fn fnv1a64(text: &str) -> u64 {
 /// One name for one data file, however its path was written. Short, because Windows limits names.
 pub fn instance_name(path: &Path) -> String {
     let full = std::path::absolute(path).unwrap_or_else(|_| path.into());
+    // A folder that does not exist yet has another name than a moment later. If this fails, `open` says why.
+    let _ = full.parent().map(fs::create_dir_all);
     let full = match (full.parent().and_then(|p| fs::canonicalize(p).ok()), full.file_name()) {
         (Some(folder), Some(name)) => folder.join(name),
         _ => full,
@@ -239,8 +255,7 @@ fn upgrade(conn: &Connection) -> Result<()> {
     if version == VERSION {
         return Ok(());
     }
-    let steps = [TABLES, STEP_2, STEP_3, STEP_4, STEP_5, STEP_6];
-    let Some(steps) = usize::try_from(version).ok().and_then(|done| steps.get(done..)) else {
+    let Some(steps) = usize::try_from(version).ok().and_then(|done| STEPS.get(done..)) else {
         return Err(refused("It was made by a newer version of Tasksteady."));
     };
     // Dropping an open transaction takes everything back.
@@ -268,10 +283,13 @@ fn copy_path(path: &Path, day: Day) -> PathBuf {
 
 fn write_copy(conn: &Connection, path: &Path, today: Day) -> std::io::Result<()> {
     fs::create_dir_all(backups(path))?;
-    copy_to(conn, path, &copy_path(path, today))?;
-    let all = copies(path);
-    for old in &all[..all.len().saturating_sub(COPIES)] {
-        fs::remove_file(old)?;
+    let new = copy_path(path, today);
+    copy_to(conn, path, &new)?;
+    // After the clock fell back, the copies of later days are the good ones. They stay, and so does the new one.
+    let past: Vec<_> = copies(path).into_iter().filter(|copy| *copy <= new).collect();
+    for old in &past[..past.len().saturating_sub(COPIES)] {
+        // One that is in use goes another day.
+        let _ = fs::remove_file(old);
     }
     Ok(())
 }
@@ -281,8 +299,10 @@ fn copy_to(conn: &Connection, path: &Path, copy: &Path) -> std::io::Result<()> {
     if unfinished.exists() {
         fs::remove_file(&unfinished)?;
     }
-    conn.execute("VACUUM INTO ?1", [unfinished.to_string_lossy()]).map_err(std::io::Error::other)?;
-    fs::rename(&unfinished, copy)
+    let written = conn.execute("VACUUM INTO ?1", [unfinished.to_string_lossy()]).map_err(std::io::Error::other);
+    written.and_then(|_| fs::rename(&unfinished, copy)).inspect_err(|_| {
+        let _ = fs::remove_file(&unfinished);
+    })
 }
 
 /// Copies carry the name of their data file, because a folder can hold several.
@@ -335,7 +355,8 @@ pub fn go_back(path: &Path, day: Day) -> std::io::Result<()> {
 fn replace(path: &Path, copy: &Path, answer: Option<String>, aside: &str) -> std::io::Result<()> {
     let incoming = path.parent().unwrap_or(Path::new(".")).join("tasksteady-restoring.tmp");
     let result = make_ready(copy, &incoming, answer).and_then(|()| swap(path, &incoming, aside));
-    for suffix in ["", "-wal", "-shm"] {
+    let _ = fs::remove_file(&incoming);
+    for suffix in SIDE_FILES {
         let _ = fs::remove_file(with_suffix(&incoming, suffix));
     }
     result
@@ -344,10 +365,11 @@ fn replace(path: &Path, copy: &Path, answer: Option<String>, aside: &str) -> std
 /// Does everything that can fail before a file is moved: checks the copy and upgrades an older one.
 /// `open` would upgrade it too, but first write it over today's copy.
 fn make_ready(copy: &Path, incoming: &Path, answer: Option<String>) -> std::io::Result<()> {
-    for suffix in ["-wal", "-shm"] {
+    for suffix in SIDE_FILES {
         let _ = fs::remove_file(with_suffix(incoming, suffix));
     }
-    fs::copy(copy, incoming)?;
+    // Not `fs::copy`, which would also copy a read-only mark.
+    fs::write(incoming, fs::read(copy)?)?;
     let ready = || {
         let conn = Connection::open(incoming)?;
         let check: String = conn.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
@@ -378,11 +400,10 @@ fn into_one_file(conn: &Connection) -> Result<()> {
 /// Keeps `path` under a new name and puts `incoming` in its place. After a failure every file is where it was.
 fn swap(path: &Path, incoming: &Path, aside: &str) -> std::io::Result<()> {
     let folder = path.parent().unwrap_or(Path::new("."));
-    let free = |p: &PathBuf| ["", "-wal", "-shm"].iter().all(|s| !with_suffix(p, s).exists());
+    let free = |p: &PathBuf| !p.exists() && SIDE_FILES.iter().all(|s| !with_suffix(p, s).exists());
     let kept = (1..).map(|n| folder.join(format!("tasksteady-{aside}-{n}.db"))).find(free).unwrap();
     let mut moved = Vec::new();
-    // The -wal and -shm files belong to the kept database and would spoil the new one.
-    let mut result = ["-wal", "-shm", ""].iter().try_for_each(|suffix| {
+    let mut result = SIDE_FILES.iter().chain(&[""]).try_for_each(|suffix| {
         let (from, to) = (with_suffix(path, suffix), with_suffix(&kept, suffix));
         if from.exists() {
             fs::rename(&from, &to)?;
@@ -514,11 +535,17 @@ mod tests {
     }
 
     #[test]
+    fn released_steps_never_change() {
+        // Fails after an edit to a step that people already have: their files would never get it. Add a new step instead,
+        // and after it is released, put it here too.
+        assert_eq!(format!("{:x}", fnv1a64(&STEPS[..6].concat())), "7bf683535cb48d77");
+    }
+
+    #[test]
     fn every_older_version_arrives_at_the_present_one() {
-        let steps = [TABLES, STEP_2, STEP_3, STEP_4, STEP_5, STEP_6];
-        for version in 1..=steps.len() {
+        for version in 1..=STEPS.len() {
             let path = folder().join("tasksteady.db");
-            Connection::open(&path).unwrap().execute_batch(&steps[..version].concat()).unwrap();
+            Connection::open(&path).unwrap().execute_batch(&STEPS[..version].concat()).unwrap();
             drop(open(&path, day(11)).unwrap());
             assert_eq!(version_of(&path), VERSION, "from {version}");
         }
@@ -853,6 +880,76 @@ mod tests {
         assert_eq!(instance_name(&dir.join(".").join("TaskSteady.DB")), name);
         assert_ne!(instance_name(&dir.join("try.db")), name);
         assert!(name.len() < 40);
+        let first = dir.join("new/deeper/tasksteady.db");
+        let name = instance_name(&first);
+        fs::create_dir_all(first.parent().unwrap()).unwrap();
+        assert_eq!(instance_name(&first), name, "the very first start makes the folder");
+    }
+
+    #[test]
+    fn a_clock_that_fell_back_costs_no_copy() {
+        let dir = folder();
+        let path = dir.join("tasksteady.db");
+        let db = open(&path, day(20)).unwrap();
+        (21..=26).for_each(|d| copy_now(&db, &path, day(d)).unwrap());
+        for d in 1..=8 {
+            copy_now(&db, &path, day(d)).unwrap();
+            assert!(copy_path(&path, day(d)).exists(), "the one just written");
+        }
+        let days: Vec<Day> = copy_list(&path).into_iter().map(|c| c.0).collect();
+        assert_eq!(days, (20..=26).rev().chain((2..=8).rev()).map(day).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn an_old_copy_in_use_does_not_spoil_the_new_one() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let path = folder().join("tasksteady.db");
+        let db = open(&path, day(1)).unwrap();
+        (2..=7).for_each(|d| copy_now(&db, &path, day(d)).unwrap());
+        let _held = fs::OpenOptions::new().read(true).share_mode(0).open(copy_path(&path, day(1))).unwrap();
+        copy_now(&db, &path, day(8)).unwrap();
+        assert!(copy_path(&path, day(8)).exists());
+    }
+
+    #[test]
+    fn a_failed_copy_leaves_nothing_behind() {
+        let dir = folder();
+        let path = dir.join("tasksteady.db");
+        let db = open(&path, day(10)).unwrap();
+        fs::create_dir(copy_path(&path, day(11))).unwrap();
+        assert!(copy_now(&db, &path, day(11)).is_err());
+        assert_eq!(copies(&dir), ["tasksteady-2027-02-10.db", "tasksteady-2027-02-11.db"]);
+    }
+
+    #[test]
+    fn a_damaged_copy_is_not_offered_for_repair() {
+        let dir = folder();
+        let path = two_days(&dir);
+        fs::write(dir.join("backups/tasksteady-2027-02-11.db"), b"not a database").unwrap();
+        assert_eq!(newest_copy(&path, day(12)), Some(dir.join("backups/tasksteady-2027-02-10.db")));
+    }
+
+    #[test]
+    fn a_read_only_copy_can_be_restored() {
+        let dir = folder();
+        let path = two_days(&dir);
+        let copy = dir.join("backups/tasksteady-2027-02-10.db");
+        let mut rights = fs::metadata(&copy).unwrap().permissions();
+        rights.set_readonly(true);
+        fs::set_permissions(&copy, rights).unwrap();
+        go_back(&path, day(10)).unwrap();
+        assert_eq!(wishes(&path), ["Old"]);
+    }
+
+    #[test]
+    fn a_rollback_journal_goes_with_its_own_file() {
+        let dir = folder();
+        let path = two_days(&dir);
+        fs::write(&path, b"").unwrap();
+        fs::write(dir.join("tasksteady.db-journal"), b"left over").unwrap();
+        restore(&path, &dir.join("backups/tasksteady-2027-02-10.db")).unwrap();
+        assert!(!dir.join("tasksteady.db-journal").exists());
+        assert_eq!(fs::read(dir.join("tasksteady-damaged-1.db-journal")).unwrap(), b"left over");
     }
 
     #[test]

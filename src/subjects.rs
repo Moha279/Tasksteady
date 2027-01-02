@@ -47,8 +47,13 @@ pub fn week(db: &Db, list: Option<i64>, monday: Day) -> Result<[u32; 7]> {
     Ok(minutes)
 }
 
-pub fn minutes_between(db: &Db, from: Day, to: Day) -> Result<u32> {
-    db.conn.query_row("SELECT COALESCE(SUM(seconds), 0) / 60 FROM session WHERE day BETWEEN ?1 AND ?2", [from, to], |r| r.get(0))
+/// The minutes of several days together. The days of `week` add up to less, because each leaves out its last seconds.
+pub fn minutes_between(db: &Db, list: Option<i64>, from: Day, to: Day) -> Result<u32> {
+    db.conn.query_row(
+        "SELECT COALESCE(SUM(seconds), 0) / 60 FROM session WHERE day BETWEEN ?2 AND ?3 AND (?1 IS NULL OR list_id = ?1)",
+        params![list, from, to],
+        |r| r.get(0),
+    )
 }
 
 /// The first day with a session.
@@ -99,7 +104,8 @@ mod tests {
         assert_eq!(time(&db, None, feb(11)).unwrap(), Time { today: 65, total: 95, days: 2 });
         assert_eq!(week(&db, Some(math), feb(8)).unwrap(), [0, 30, 0, 40, 0, 0, 0]);
         assert_eq!(week(&db, None, feb(8)).unwrap(), [0, 30, 0, 65, 0, 0, 0]);
-        assert_eq!(minutes_between(&db, feb(1), feb(10)).unwrap(), 30);
+        assert_eq!(minutes_between(&db, None, feb(1), feb(10)).unwrap(), 30);
+        assert_eq!(minutes_between(&db, Some(math), feb(8), feb(14)).unwrap(), 70);
         assert_eq!(first_day(&db).unwrap(), Some(feb(9)));
         assert_eq!(first_day(&open_memory()).unwrap(), None);
     }
