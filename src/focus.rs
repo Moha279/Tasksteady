@@ -389,7 +389,7 @@ pub fn assign(db: &Db, row: i64, t: &Target) -> Result<()> {
     Ok(())
 }
 
-/// Inserts the session, or updates the row it was saved in before.
+/// Inserts the session, or updates the end and the length in the row it was saved in before.
 pub fn save(db: &Db, s: &Session, day: Day) -> Result<i64> {
     if let Some(row) = s.row {
         let updated = db.conn.execute(

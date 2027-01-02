@@ -1,0 +1,2 @@
+# The code keeps a style of its own, with longer lines than the default. An editor that formats on save changes nothing here.
+disable_all_formatting = true

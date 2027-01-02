@@ -105,7 +105,6 @@ fn parse(value: &str) -> Option<Floating> {
     })
 }
 
-/// The nearest step of 5, from 0 to 80. More than 80 would make a window impossible to find.
 /// The list that floats above other apps.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PinnedList {
@@ -152,6 +151,7 @@ pub fn set_pinned_list(db: &Db, list: Option<PinnedList>) -> Result<()> {
     set(db, "pinned_list", &name)
 }
 
+/// The nearest step of 5, from 0 to 80. More than 80 would make a window impossible to find.
 pub fn clamp_transparency(percent: i32) -> u8 {
     ((percent.clamp(0, 80) + 2) / 5 * 5) as u8
 }

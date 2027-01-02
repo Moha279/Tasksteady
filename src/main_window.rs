@@ -1,5 +1,5 @@
 //! The main window: filling the pages, and everything a click there does.
-//! Home, Focus and Notes have their own files for what goes beyond that.
+//! Today, Home, Focus, Review, Notes and Settings have their own files for what goes beyond that.
 
 use crate::app::{App, Gone, on, when_created};
 use crate::{Act, Data, Date, Form, FormKind, MainWindow, TodayKind, today, view, win};

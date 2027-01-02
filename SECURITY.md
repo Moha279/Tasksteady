@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Only the latest published release (`v1.2.x`) receives security fixes.
+Only the latest published release receives security fixes.
 
 ## Reporting a Vulnerability
 
