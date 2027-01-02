@@ -1097,6 +1097,18 @@ fn the_data_part_opens_the_folder_and_copies_but_cannot_go_back_without_copies()
 }
 
 #[test]
+fn the_data_part_names_the_backup_from_before_an_upgrade() {
+    let screen = Screen::open(7, 0);
+    let data = Data::get(&screen.main);
+    data.set_settings_part(1);
+    screen.draw();
+    let before = screen.pixels.borrow().clone();
+    data.set_upgrade_copy("tasksteady-version-4-2027-02-11.db".into());
+    screen.draw();
+    assert!(before != *screen.pixels.borrow());
+}
+
+#[test]
 fn home_asks_about_updates_until_it_is_answered() {
     let screen = Screen::open(4, 0);
     let answers: Seen<bool> = seen!(screen, on_set_update_check, on);

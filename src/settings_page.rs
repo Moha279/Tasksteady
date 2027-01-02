@@ -28,6 +28,8 @@ impl App {
         data.set_sound(settings::flag(&self.db, "sound")? != Some(false));
         let copies = db::copy_list(&self.db_path).into_iter().map(|(day, at)| view::copy_row(day, at, self.day.get()));
         sync(&main.copies, copies.collect());
+        let before = db::upgrade_copy(&self.db_path).and_then(|copy| Some(copy.file_name()?.to_string_lossy().into_owned()));
+        data.set_upgrade_copy(before.unwrap_or_default().into());
         data.set_update_check(settings::flag(&self.db, "update_check")? == Some(true));
         data.set_update_running(self.update.get() == Check::Running);
         data.set_update_text(view::check_text(self.update.get(), self.day.get()).into());
