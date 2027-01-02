@@ -182,6 +182,8 @@ export global Act {
     // Opens or closes the suggestions. `keys`: the keyboard was used, so it goes on from there.
     callback suggest(on: bool, keys: bool);
     callback pick-task(id: int, keys: bool);
+    // The keyboard was used on this row of Today. If its task is gone, the keyboard goes on elsewhere.
+    callback keep-keyboard(row: int);
     // The form for a task that is for today.
     callback new-today();
     callback show-due();

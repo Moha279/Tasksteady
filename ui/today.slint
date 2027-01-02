@@ -6,6 +6,7 @@ import { Keyboard, Press, GroupHead, HeadMark, Label, Small, Nothing, Divider, B
 // Shows whether a minutes or pages routine has reached its target. It ticks itself.
 export component AutoMark inherits Rectangle {
     in property <bool> done;
+    in property <string> goal;
     width: 19px;
     height: 19px;
     border-radius: 5px;
@@ -13,7 +14,7 @@ export component AutoMark inherits Rectangle {
     border-color: Theme.kept-2;
     background: root.done ? Theme.kept : transparent;
     accessible-role: image;
-    accessible-label: root.done ? "Done" : "Not done yet. It is ticked off automatically at the target.";
+    accessible-label: (root.goal == "" ? "" : "For " + root.goal + ". ") + (root.done ? "Done" : "Not done yet. It is ticked off automatically at the target.");
     if root.done: Path { width: 12px; height: 12px; viewbox-width: 12; viewbox-height: 12; commands: "M2 6.2 5 9l5-6"; stroke: white; stroke-width: 2px; }
 }
 
@@ -39,7 +40,7 @@ export component RoutineLine inherits VerticalLayout {
         spacing: 7px;
         cross-axis-alignment: center;
         if root.entry.kind == 0: CheckBox { checked: root.entry.done; label: root.entry.title + (root.goal == "" ? "" : ", for " + root.goal); clicked => { root.tick(!root.entry.done); } }
-        if root.entry.kind != 0: AutoMark { done: root.entry.done; }
+        if root.entry.kind != 0: AutoMark { done: root.entry.done; goal: root.goal; }
         if root.editable: NameButton { text: root.entry.title; done: root.entry.done; clicked => { root.edit(); } }
         if !root.editable: Name { text: root.entry.title; done: root.entry.done; }
         if root.entry.kind != 0: Small {
@@ -53,6 +54,7 @@ export component RoutineLine inherits VerticalLayout {
 
 component TaskLine inherits VerticalLayout {
     in property <TodayRow> entry;
+    in property <int> index;
     Divider { }
     HorizontalLayout {
         height: 37px;
@@ -62,13 +64,13 @@ component TaskLine inherits VerticalLayout {
             tint: Theme.quadrant[root.entry.task.quadrant];
             checked: root.entry.task.done;
             label: root.entry.task.title + (root.entry.goal == "" ? "" : ", for " + root.entry.goal);
-            clicked => { Act.finish-task(root.entry.task.id, !root.entry.task.done); }
+            clicked => { let keys = self.has-keyboard; Act.finish-task(root.entry.task.id, !root.entry.task.done); if (keys) { Act.keep-keyboard(root.index); } }
         }
         NameButton { text: root.entry.task.title; done: root.entry.task.done; clicked => { Act.edit(FormKind.task, root.entry.task.id); } }
         if root.entry.note != "": Small { text: root.entry.note; color: root.entry.late ? Theme.late : Theme.soft; }
-        if root.entry.note != "": LinkButton { text: "Tomorrow"; label: "Move " + root.entry.task.title + " to tomorrow"; clicked => { Act.tomorrow(root.entry.task.id); } }
+        if root.entry.note != "": LinkButton { text: "Tomorrow"; label: "Move " + root.entry.task.title + " to tomorrow"; clicked => { let keys = self.has-keyboard; Act.tomorrow(root.entry.task.id); if (keys) { Act.keep-keyboard(root.index); } } }
         if !root.entry.task.done: IconButton { icon: Icons.play; label: "Focus on " + root.entry.task.title; clicked => { Act.focus-task(root.entry.task.id); } }
-        StarButton { on: root.entry.task.star; label: root.entry.task.star ? "Remove " + root.entry.task.title + " from today's plan" : "Add " + root.entry.task.title + " to today's plan"; clicked => { Act.star(root.entry.task.id, !root.entry.task.star); } }
+        StarButton { on: root.entry.task.star; label: root.entry.task.star ? "Remove " + root.entry.task.title + " from today's plan" : "Add " + root.entry.task.title + " to today's plan"; clicked => { let keys = self.has-keyboard; Act.star(root.entry.task.id, !root.entry.task.star); if (keys) { Act.keep-keyboard(root.index); } } }
     }
 }
 
@@ -149,7 +151,7 @@ component Row inherits Rectangle {
         text: root.entry.text;
         if root.entry.text == "Routines": Button { text: "Add routine"; clicked => { Act.add(FormKind.routine, 0); } }
     }
-    if root.entry.kind == TodayKind.task: TaskLine { y: 0; entry: root.entry; }
+    if root.entry.kind == TodayKind.task: TaskLine { y: 0; entry: root.entry; index: root.index; }
     if root.entry.kind == TodayKind.choose: Choose { y: 2px; text: root.entry.text; index: root.index; }
     if root.entry.kind == TodayKind.option: Suggestion { y: 0; entry: root.entry; index: root.index; }
     if root.entry.kind == TodayKind.chooser-end: HorizontalLayout {
@@ -253,8 +255,12 @@ export component Today inherits VerticalLayout {
         background: Theme.paper;
         border-radius: 8px;
         clip: true;
-        FocusScope {
+        escape := FocusScope {
+            // Without the keyboard, Escape would not reach it after a click.
+            property <bool> choosing: Data.choosing;
+            changed choosing => { if (self.choosing) { self.focus(); } }
             focus-on-click: false;
+            focus-on-tab-navigation: false;
             key-pressed(event) => {
                 if (event.text == Key.Escape && Data.choosing) { Act.suggest(false, true); return accept; }
                 reject

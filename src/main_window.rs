@@ -169,6 +169,7 @@ impl App {
             }
             return;
         }
+        self.place.choosing.set(false);
         let result = (|| {
             let window = MainWindow::new()?;
             window.set_picture(crate::app::icon(64));
@@ -393,6 +394,10 @@ impl App {
         on!(self, act, on_pick_task, |app, id, keys| {
             app.star(id as i64, true);
             app.keyboard_to_today(keys);
+        });
+        on!(self, act, on_keep_keyboard, |app, row| {
+            let gone = app.main.borrow().as_ref().is_some_and(|m| m.today_rows.row_data(row as usize).is_none_or(|r| r.kind != TodayKind::Task));
+            app.keyboard_to_today(gone);
         });
         on!(self, act, on_new_today, |app| {
             app.open_form(FormKind::Task, 0, 0);
@@ -769,12 +774,25 @@ impl App {
             }
         };
         if let Some((message, gone)) = self.check(answer) {
+            self.end_old_offer();
             self.close_form();
             match gone {
                 Some(gone) => self.offer(&message, gone, "Undo"),
                 None => self.say(&message),
             }
         }
+    }
+
+    /// Undo must not overwrite what the form has just changed.
+    fn end_old_offer(&self) {
+        let main = self.main.borrow();
+        let Some(form) = main.as_ref().map(|m| Form::get(&m.window)).filter(|f| f.get_id() != 0) else { return };
+        let (kind, id) = (form.get_kind(), form.get_id() as i64);
+        self.gone.borrow_mut().take_if(|(_, gone)| match gone {
+            Gone::Box(task, _) | Gone::Due(task, _) => kind == FormKind::Task && *task == id,
+            Gone::Pages(..) => matches!(kind, FormKind::Routine | FormKind::Book | FormKind::Goal),
+            _ => false,
+        });
     }
 
     /// Saves what the form holds. Returns the line to show, and what Undo takes back.

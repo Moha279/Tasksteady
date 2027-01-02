@@ -1292,6 +1292,51 @@ fn the_chooser_stays_open_after_a_pick() {
 }
 
 #[test]
+fn escape_closes_a_chooser_that_was_opened_with_the_mouse() {
+    let (_app, screen) = app_screen("today-escape", 0, |db| _ = new_task(db, "Task 1", None, false));
+    let choosing = || Data::get(&screen.main).get_choosing();
+    drag(&screen.window, &[(200.0, 171.0)]);
+    settle(&screen);
+    assert!(choosing(), "the click opens them");
+    screen.press(Key::Escape);
+    assert!(!choosing());
+}
+
+#[test]
+fn the_keyboard_stays_on_today_when_the_last_due_row_leaves() {
+    let (app, screen) = app_screen("today-due", 0, |db| {
+        let due = Some(crate::app::today());
+        tasks::add(db, &TaskInput { title: "Pay rent".into(), quadrant: 2, list_id: None, due, goal_id: None }).unwrap();
+    });
+    let moved = || tasks::get(&app.db, 1).unwrap().unwrap().due != Some(app.day.get());
+    // From the button above: checkbox, name, "Tomorrow".
+    Act::get(&screen.main).invoke_suggest(false, true);
+    settle(&screen);
+    (0..3).for_each(|_| screen.press(Key::Tab));
+    screen.press(Key::Return);
+    settle(&screen);
+    assert!(moved());
+    screen.press(Key::Return);
+    assert!(Data::get(&screen.main).get_choosing(), "the keyboard is on the button above");
+}
+
+#[test]
+fn a_newer_edit_of_the_date_ends_its_undo() {
+    let (app, screen) = app_screen("today-newer", 0, |db| _ = new_task(db, "Pay rent", None, true));
+    let form = Form::get(&screen.main);
+    app.move_to_tomorrow(1);
+    Act::get(&screen.main).invoke_edit(FormKind::Task, 1);
+    form.set_has_due(false);
+    form.invoke_save();
+    assert!(app.gone.borrow().is_none());
+    app.move_to_tomorrow(1);
+    Act::get(&screen.main).invoke_add(FormKind::Task, 0);
+    form.set_name("Another".into());
+    form.invoke_save();
+    assert!(app.gone.borrow().is_some(), "another task leaves the offer open");
+}
+
+#[test]
 fn a_new_task_from_the_chooser_is_for_today() {
     let (app, screen) = app_screen("today-new", 0, |_| ());
     let form = Form::get(&screen.main);
