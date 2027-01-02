@@ -136,13 +136,13 @@ fn place_goals(db: &Db, page: &mut TodayPage, names: &HashMap<i64, Goal>) -> Res
     Ok(())
 }
 
-fn goal_row(db: &Db, goal: &Goal, y: f32, minutes: u32) -> Result<TodayGoal> {
+pub fn goal_row(db: &Db, goal: &Goal, y: f32, minutes: u32) -> Result<TodayGoal> {
     let progress = goals::progress(db, goal)?;
     let reached = goal.done_day.is_some();
     let measure = match progress {
         _ if reached => Some("Reached".into()),
         Some((page, all)) if goal.book_id.is_some() => Some(format!("Page {page} of {all}")),
-        Some((done, all)) => Some(format!("{done} of {all} tasks")),
+        Some((done, all)) => Some(format!("{done} of {all} task{}", if all == 1 { "" } else { "s" })),
         None => None,
     };
     let focus = (minutes > 0).then(|| format!("{} focus", hours(minutes)));
@@ -326,6 +326,7 @@ mod tests {
         focus(exam, 200);
         assert_eq!(words(&db, exam), ("3:20 focus".into(), false, 0.0));
         let done = task(&db, "a", None, Some(exam), false);
+        assert_eq!(words(&db, exam).0, "0 of 1 task, 3:20 focus");
         task(&db, "b", None, Some(exam), false);
         tasks::set_done(&db, done, Some(feb(11))).unwrap();
         assert_eq!(words(&db, exam), ("1 of 2 tasks, 3:20 focus".into(), true, 0.5));

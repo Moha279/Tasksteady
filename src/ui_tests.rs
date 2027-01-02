@@ -1,7 +1,7 @@
 //! Runs the real screens without a native window.
 
 use crate::main_window::sync;
-use crate::{view, Act, Bar, CopyRow, Data, DayPoint, EdgeWindow, EyeWarningWindow, Figure, Form, FormKind, LineKind, MainWindow, NoteRow, SessionRow, NoteWindow, PinnedWindow, SubjectRow, TaskRow, TimerState, TimerWindow, TodayKind};
+use crate::{view, Act, Bar, CopyRow, Data, EdgeWindow, EyeWarningWindow, Figure, Form, FormKind, HomeDay, LineKind, MainWindow, NoteRow, SessionRow, NoteWindow, PinnedWindow, SubjectRow, TaskRow, TimerState, TimerWindow, TodayKind};
 use crate::app::App;
 use tasksteady::db::Db;
 use tasksteady::tasks::{self, TaskInput};
@@ -169,27 +169,55 @@ fn a_subject_dropdown_follows_its_row_after_a_choice() {
     assert_eq!(*chosen.borrow(), [1, 3]);
 }
 
-#[test]
-fn the_keyboard_reads_the_days_of_the_home_chart() {
+/// Home with a week whose days are all in this band. Today is a Thursday.
+fn rings(band: i32) -> Screen {
     let screen = Screen::open(4, 0);
-    let day = |i: i32| DayPoint { shown: true, at: i as f32 / 6.0, value: 0.5, dot: 0.5, words: "3 of 6 done".into(), day: format!("Day {i}").into() };
+    let day = |i: i32| HomeDay { name: "Mon".into(), part: 0.8, band, now: i == 3, words: format!("Day {i}").into(), ..Default::default() };
     let data = Data::get(&screen.main);
-    data.set_slots(7);
-    data.set_points(ModelRc::new(VecModel::from_iter((0..7).map(day))));
+    data.set_weekday(3);
+    data.set_home_days(ModelRc::new(VecModel::from_iter((0..7).map(day))));
+    screen.draw();
+    screen
+}
+
+/// The dark ink frame around the day the keyboard is on: its left edge.
+fn framed(screen: &Screen) -> Option<usize> {
+    let pixels = screen.pixels.borrow();
+    let ink = |x: usize, y: usize| pixels[y * WIDTH + x] == Rgb8Pixel::new(0x12, 0x28, 0x2a);
+    (20..980).find(|x| (200..290).all(|y| ink(*x, y)))
+}
+
+#[test]
+fn the_keyboard_reads_the_rings() {
+    let screen = rings(1);
     screen.point_at(5.0, 695.0);
-    // The dark box that names a day.
-    let boxed = || screen.pixels.borrow().iter().filter(|p| p.r < 40 && p.g < 60 && p.b < 60).count();
-    let closed = boxed();
-    let mut tabs = 0;
-    while boxed() < closed + 1500 && tabs < 20 {
+    assert_eq!(framed(&screen), None);
+    for _ in 0..20 {
         screen.press(Key::Tab);
-        tabs += 1;
+        if framed(&screen).is_some() {
+            break;
+        }
     }
-    assert!(boxed() >= closed + 1500, "Tab reaches the chart and names the newest day");
-    let newest = screen.pixels.borrow().clone();
+    let today = framed(&screen).expect("Tab reaches the rings");
+    assert!((420..480).contains(&today), "it begins with today: {today}");
     screen.press(Key::LeftArrow);
-    assert!(boxed() >= closed + 1500);
-    assert_ne!(*screen.pixels.borrow(), newest, "the arrow goes to the day before");
+    assert!(framed(&screen).unwrap() < today - 100, "the arrow goes to the day before");
+    (0..9).for_each(|_| screen.press(Key::RightArrow));
+    assert!(framed(&screen).unwrap() > 800, "and stops at Sunday");
+    screen.press(Key::Tab);
+    assert_eq!(framed(&screen), None, "one stop for all days");
+}
+
+#[test]
+fn a_good_day_has_a_check() {
+    // The middle of today's ring, without the ring itself.
+    let check = (485, 210, 30, 30);
+    let screen = rings(2);
+    assert_eq!(screen.petrol(check), 0);
+    let days = Data::get(&screen.main).get_home_days();
+    days.set_row_data(3, HomeDay { band: 3, ..days.row_data(3).unwrap() });
+    screen.draw();
+    assert!(screen.petrol(check) > 40);
 }
 
 #[test]
@@ -1130,19 +1158,6 @@ fn home_asks_about_updates_until_it_is_answered() {
 }
 
 #[test]
-fn the_question_on_home_fits_the_smallest_window() {
-    let screen = Screen::open(4, 0);
-    let data = Data::get(&screen.main);
-    data.set_update_ask(true);
-    data.set_figures(ModelRc::new(VecModel::from(vec![Figure { value: "1".into(), unit: "day".into(), words: "in a row".into() }])));
-    screen.window.set_size(PhysicalSize::new(900, 600));
-    screen.draw();
-    // The first card is petrol. Its lower edge is where the page ends.
-    assert!(screen.petrol((400, 570, 100, 5)) > 400);
-    assert_eq!(screen.petrol((400, 582, 100, 5)), 0);
-}
-
-#[test]
 fn a_waiting_version_shows_a_dot_and_two_buttons() {
     let screen = Screen::open(7, 0);
     let data = Data::get(&screen.main);
@@ -1446,4 +1461,84 @@ fn the_longest_form_fits_the_smallest_window() {
     let pixels = screen.pixels.borrow();
     let white = |y: usize| pixels[y * WIDTH + 250].r > 250;
     assert!(white(300) && !white(3) && !white(596), "the form ends inside the window");
+}
+
+#[test]
+fn home_fits_the_smallest_window() {
+    let long = "Write the very long report about everything that happened ".repeat(4);
+    let (app, screen) = app_screen("home-small", 4, |db| {
+        (0..12).for_each(|_| _ = new_task(db, &long, None, true));
+        (0..5).for_each(|_| _ = new_goal(db, &long));
+    });
+    assert!(Data::get(&screen.main).get_update_ask());
+    screen.window.set_size(PhysicalSize::new(900, 600));
+    screen.draw();
+    let at = |x: usize, y: usize| screen.pixels.borrow()[y * WIDTH + x];
+    let (paper, ground) = (Rgb8Pixel::new(255, 255, 255), Rgb8Pixel::new(0xe9, 0xef, 0xef));
+    assert_eq!((at(400, 577), at(400, 584)), (paper, ground), "the page ends with the figures, inside the window");
+    let open = || app.score.get().planned - app.score.get().kept;
+    (440..500).step_by(8).for_each(|y| drag(&screen.window, &[(46.0, y as f32)]));
+    assert!(open() < 12, "a row of the list can be ticked");
+}
+
+#[test]
+fn ticking_on_home_fills_the_ring() {
+    let (app, screen) = app_screen("home-tick", 4, |db| {
+        settings::set_flag(db, "update_check", false).unwrap();
+        new_task(db, "Buy running shoes", None, true);
+    });
+    let data = Data::get(&screen.main);
+    assert_eq!(data.get_home_bold(), "Your first ring fills today.");
+    screen.point_at(5.0, 695.0);
+    let week = (20, 145, 960, 130);
+    assert_eq!(screen.petrol(week), 0);
+    app.finish_task(1, true);
+    screen.draw();
+    let first = screen.petrol(week);
+    std::thread::sleep(std::time::Duration::from_millis(350));
+    screen.draw();
+    let full = screen.petrol(week);
+    assert!(full > 600 && first < full / 2, "it fills in steps: {first} of {full}");
+    assert_eq!((data.get_home_bold().as_str(), data.get_home_words().as_str()), ("1 good day so far.", "It is today."));
+    assert_eq!((data.get_plan().row_count(), data.get_planned()), (0, 1));
+    Act::get(&screen.main).invoke_tab(0);
+    screen.draw();
+    Act::get(&screen.main).invoke_tab(4);
+    screen.draw();
+    assert_eq!(screen.petrol(week), full, "no movement when the page opens");
+}
+
+#[test]
+fn a_goal_on_home_opens() {
+    let (_app, screen) = app_screen("home-goal", 4, |db| _ = new_goal(db, "Run a half marathon"));
+    let opened = Rc::new(Cell::new(None));
+    let seen = opened.clone();
+    Act::get(&screen.main).on_edit(move |kind, id| seen.set(Some((kind, id))));
+    (400..640).step_by(8).for_each(|y| drag(&screen.window, &[(560.0, y as f32)]));
+    assert_eq!(opened.get(), Some((FormKind::Goal, 1)));
+}
+
+#[test]
+fn the_keyboard_goes_to_the_rings_when_the_last_row_of_home_leaves() {
+    let (app, screen) = app_screen("home-last", 4, |db| {
+        settings::set_flag(db, "update_check", false).unwrap();
+        (1..=2).for_each(|i| _ = new_task(db, &format!("Task {i}"), None, true));
+    });
+    let open = || app.score.get().planned - app.score.get().kept;
+    for left in [1, 0] {
+        for _ in 0..25 {
+            if open() == left {
+                break;
+            }
+            screen.press(Key::Tab);
+            // Only the rows, so that nothing else is switched.
+            Act::get(&screen.main).on_tab(|_| ());
+            Act::get(&screen.main).on_show_month(|_| ());
+            Act::get(&screen.main).on_focus_task(|_| ());
+            Act::get(&screen.main).on_undo(|| ());
+            screen.press(" ");
+        }
+        assert_eq!(open(), left);
+    }
+    assert!(framed(&screen).is_some());
 }

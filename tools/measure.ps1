@@ -131,6 +131,11 @@ try {
         Send-Click 'Tasksteady' $tab[1] 24
         Measure-App "Timer running, $($tab[0]) open" 25 1
         Save-Picture 'Tasksteady' $tab[0]
+        if ($tab[0] -eq 'Home') {
+            Send-Click 'Tasksteady' 918 154
+            Measure-App 'Timer running, Home with the month open' 25 1
+            Save-Picture 'Tasksteady' 'Month'
+        }
         # Tasks opens with the priorities. The list below them is the long one.
         if ($tab[0] -eq 'Tasks') {
             Send-Click 'Tasksteady' 120 118
