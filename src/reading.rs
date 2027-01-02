@@ -1,7 +1,7 @@
 use crate::day::Quarter;
 use crate::db::{Day, Db, refused};
 use crate::routines::{self, EVERY_DAY, Kind, Part, Routine};
-use rusqlite::{Result, params};
+use rusqlite::{OptionalExtension, Result, params};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Book {
@@ -70,6 +70,72 @@ pub fn log_pages(db: &Db, id: i64, pages: u32, today: Day) -> Result<Logged> {
     let finished = move_to(db, id, page + added, today)?;
     tx.commit()?;
     Ok(Logged { added, finished })
+}
+
+/// What logging pages can change, as it was before.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Before {
+    book: i64,
+    day: Day,
+    page: u32,
+    finished: Option<Day>,
+    /// None: nothing was read that day yet.
+    pages: Option<u32>,
+    /// The routines of the book: whether each was stopped, and its target that day.
+    routines: Vec<(i64, bool, Option<u32>)>,
+    open_goals: Vec<i64>,
+}
+
+pub fn before(db: &Db, book: i64, day: Day) -> Result<Before> {
+    let (page, finished) =
+        db.conn.query_row("SELECT page, finished_day FROM book WHERE id = ?1", [book], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    let pages = "SELECT pages FROM book_day WHERE book_id = ?1 AND day = ?2";
+    let routines = "SELECT r.id, r.stopped, d.target FROM routine r LEFT JOIN routine_day d ON d.routine_id = r.id AND d.day = ?2
+                    WHERE r.book_id = ?1";
+    let goals = "SELECT id FROM goal WHERE book_id = ?1 AND done_day IS NULL";
+    Ok(Before {
+        book,
+        day,
+        page,
+        finished,
+        pages: db.conn.query_row(pages, params![book, day], |r| r.get(0)).optional()?,
+        routines: db
+            .conn
+            .prepare(routines)?
+            .query_map(params![book, day], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<Result<_>>()?,
+        open_goals: db.conn.prepare(goals)?.query_map([book], |r| r.get(0))?.collect::<Result<_>>()?,
+    })
+}
+
+/// Takes back `logged` pages. Returns false and changes nothing when the book or the day is another one by now.
+pub fn take_back(db: &Db, b: &Before, logged: u32, today: Day) -> Result<bool> {
+    let now = "SELECT page, finished_day FROM book WHERE id = ?1";
+    let now: Option<(u32, Option<Day>)> = db.conn.query_row(now, [b.book], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+    let Some((page, finished)) = now.filter(|(page, _)| *page == b.page + logged && today == b.day) else { return Ok(false) };
+    let tx = db.conn.unchecked_transaction()?;
+    if finished != b.finished {
+        tx.execute(
+            "DELETE FROM book_finish WHERE rowid = (SELECT MAX(f.rowid) FROM book_finish f, book b
+             WHERE b.id = ?1 AND f.title = b.title AND f.day = b.finished_day)",
+            [b.book],
+        )?;
+        for (id, stopped, target) in &b.routines {
+            tx.execute("UPDATE routine SET stopped = ?2 WHERE id = ?1", params![id, stopped])?;
+            tx.execute("UPDATE routine_day SET target = COALESCE(?3, target) WHERE routine_id = ?1 AND day = ?2", params![id, b.day, target])?;
+        }
+        for id in &b.open_goals {
+            tx.execute("UPDATE goal SET done_day = NULL WHERE id = ?1", [id])?;
+        }
+    }
+    tx.execute("UPDATE book SET page = ?2, finished_day = ?3 WHERE id = ?1", params![b.book, page - logged, b.finished])?;
+    match b.pages {
+        Some(n) => tx.execute("UPDATE book_day SET pages = ?3 WHERE book_id = ?1 AND day = ?2", params![b.book, b.day, n])?,
+        None => tx.execute("DELETE FROM book_day WHERE book_id = ?1 AND day = ?2", params![b.book, b.day])?,
+    };
+    routines::sync_pages(db, b.day)?;
+    tx.commit()?;
+    Ok(true)
 }
 
 /// Edits a book. A different page changes today's count, which never drops below zero.
@@ -162,6 +228,7 @@ mod tests {
     use super::*;
     use crate::db::open_memory;
     use crate::day::Quarter;
+    use crate::goals;
     use crate::routines::{EVERY_DAY, Kind, Mark, Part, due_on, ensure_day, week};
 
     fn feb(d: u32) -> Day {
@@ -284,6 +351,72 @@ mod tests {
         assert_eq!((finishes(), page(&db, id)), (0, 590), "a lower page takes the finish back");
         ensure_day(&db, feb(13)).unwrap();
         assert_eq!(due_on(&db, feb(13)).unwrap().len(), 1);
+    }
+
+    /// Everything that logging pages can change.
+    fn state(db: &Db) -> Vec<String> {
+        let rows = |sql: &str| -> Vec<String> {
+            db.conn.prepare(sql).unwrap().query_map([], |r| r.get(0)).unwrap().collect::<Result<_>>().unwrap()
+        };
+        [
+            "SELECT concat_ws(' ', 'book', id, page, finished_day) FROM book ORDER BY id",
+            "SELECT concat_ws(' ', 'pages', book_id, day, pages) FROM book_day ORDER BY id",
+            "SELECT concat_ws(' ', 'finish', title, day) FROM book_finish ORDER BY title, day",
+            "SELECT concat_ws(' ', 'routine', id, stopped) FROM routine ORDER BY id",
+            "SELECT concat_ws(' ', 'day', routine_id, day, amount, target) FROM routine_day ORDER BY routine_id, day",
+            "SELECT concat_ws(' ', 'goal', id, done_day) FROM goal ORDER BY id",
+        ]
+        .into_iter()
+        .flat_map(rows)
+        .collect()
+    }
+
+    #[test]
+    fn logged_pages_can_be_taken_back() {
+        let db = open_memory();
+        let id = add_book(&db, &book("Walden", 330, 212, Some(15)), feb(11)).unwrap();
+        for pages in [15, 4] {
+            let (old, b) = (state(&db), before(&db, id, feb(11)).unwrap());
+            let logged = log_pages(&db, id, pages, feb(11)).unwrap().added;
+            assert!(take_back(&db, &b, logged, feb(11)).unwrap());
+            assert_eq!(state(&db), old);
+            log_pages(&db, id, pages, feb(11)).unwrap();
+        }
+    }
+
+    #[test]
+    fn taking_back_the_last_page_opens_the_book_again() {
+        let db = open_memory();
+        let q = Quarter::of(feb(11));
+        let id = add_book(&db, &book("Walden", 604, 600, Some(15)), feb(11)).unwrap();
+        // Read once before, and a goal reached then.
+        db.conn.execute("INSERT INTO book_finish(title, day) VALUES('Walden', '2026-05-01')", []).unwrap();
+        goals::add(&db, "Finish Walden", q, Some(id)).unwrap();
+        let over = goals::add(&db, "Read it once", q, Some(id)).unwrap();
+        goals::set_done(&db, over, Some(feb(1))).unwrap();
+        ensure_day(&db, feb(11)).unwrap();
+        let (old, b) = (state(&db), before(&db, id, feb(11)).unwrap());
+        let logged = log_pages(&db, id, 9, feb(11)).unwrap();
+        assert_eq!(logged, Logged { added: 4, finished: true });
+        assert!(take_back(&db, &b, logged.added, feb(11)).unwrap());
+        assert_eq!(state(&db), old);
+    }
+
+    #[test]
+    fn pages_changed_since_are_not_taken_back() {
+        let db = open_memory();
+        let id = walden(&db);
+        let b = before(&db, id, feb(11)).unwrap();
+        log_pages(&db, id, 5, feb(11)).unwrap();
+        let now = state(&db);
+        assert!(!take_back(&db, &b, 5, feb(12)).unwrap(), "the next day");
+        assert_eq!(state(&db), now);
+        change_book(&db, id, "Walden", 604, 300, feb(11)).unwrap();
+        let now = state(&db);
+        assert!(!take_back(&db, &b, 5, feb(11)).unwrap());
+        assert_eq!(state(&db), now);
+        delete_book(&db, id, feb(11)).unwrap();
+        assert!(!take_back(&db, &b, 5, feb(11)).unwrap());
     }
 
     #[test]

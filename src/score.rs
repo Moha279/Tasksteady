@@ -201,7 +201,7 @@ mod tests {
         for n in 0..8 {
             let id = task(&db);
             if n < 3 {
-                tasks::set_star(&db, id, true, feb(11)).unwrap();
+                tasks::set_star(&db, id, true).unwrap();
             }
             if n != 0 && n != 1 {
                 tasks::set_done(&db, id, Some(feb(11))).unwrap();
@@ -224,7 +224,7 @@ mod tests {
         routine(&db, Kind::Tick, EVERY_DAY, feb(8));
         routine(&db, Kind::Tick, 0b0000010, feb(8));
         let t = task(&db);
-        tasks::set_star(&db, t, true, feb(8)).unwrap();
+        tasks::set_star(&db, t, true).unwrap();
         refresh_today(&db, feb(8)).unwrap();
         start_day(&db, feb(11)).unwrap();
         assert_eq!(days(&db, feb(8), feb(11)).unwrap(), [score(8, 0, 2), score(9, 0, 2), score(10, 0, 1)]);
@@ -327,7 +327,7 @@ mod tests {
         let study = routine(&db, Kind::Minutes { target: 30, list_id: None }, EVERY_DAY, feb(10));
         routines::set_tick(&db, 1, feb(10), true).unwrap();
         let t = task(&db);
-        tasks::set_star(&db, t, true, feb(10)).unwrap();
+        tasks::set_star(&db, t, true).unwrap();
         assert_eq!(refresh_today(&db, feb(10)).unwrap(), score(10, 1, 4));
         start_day(&db, feb(11)).unwrap();
         session(&db, study, 40, feb(10));
@@ -341,7 +341,7 @@ mod tests {
     fn a_new_day_drops_finished_stars_and_old_trash() {
         let db = open_memory();
         let (done, old) = (task(&db), task(&db));
-        tasks::set_star(&db, done, true, feb(10)).unwrap();
+        tasks::set_star(&db, done, true).unwrap();
         tasks::set_done(&db, done, Some(feb(10))).unwrap();
         tasks::delete(&db, old, feb(1) - chrono::Days::new(30)).unwrap();
         routine(&db, Kind::Tick, EVERY_DAY, feb(10));

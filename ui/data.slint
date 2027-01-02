@@ -21,6 +21,17 @@ export struct QuarterRow { number: int, title: string, picture: image, goals: [G
 // One row of the pinned list: a task or a routine.
 export struct PinRow { is-task: bool, task: TaskRow, routine: RoutineRow }
 
+// The Today page is one column of rows, and `y` is where each begins.
+// `section`, `part`: headings. `choose`: opens the suggestions. `option`: one of them. `chooser-end`: the buttons below them.
+// `more`: leads to all due tasks. `nothing`: words where no row is.
+export enum TodayKind { section, task, choose, option, chooser-end, more, part, routine, nothing }
+// `note` stands at the right end. `goal` is the name of the goal the row serves.
+export struct TodayRow { kind: TodayKind, y: length, text: string, note: string, late: bool, goal: string, task: TaskRow, routine: RoutineRow }
+// `tint` is a place in Theme.goal.
+export struct TodayGoal { id: int, y: length, title: string, words: string, bar: bool, value: float, tint: int }
+// From the middle of a row to the dot of its goal.
+export struct TodayLine { from: length, to: length, tint: int, done: bool }
+
 // `hours` is the time as text: 2:05.
 export struct Bar { label: string, minutes: int, hours: string, part: float, now: bool }
 // `key` 0 is all focus time. Above that it is a list.
@@ -120,11 +131,20 @@ export global Data {
     in property <string> date;
     in property <int> kept;
     in property <int> planned;
-    in property <[RoutineRow]> routines;
+    in property <string> today-words;
+    in property <[TodayRow]> today-rows;
+    in property <[TodayGoal]> today-goals;
+    in property <[TodayLine]> today-lines;
+    in property <length> today-height;
+    // The suggestions are open.
+    in property <bool> choosing;
+    // The row that should get the keyboard, or -1.
+    in-out property <int> today-focus: -1;
     in property <[[TaskRow]]> boxes;
     // The list on the pinned window: 0 Inbox, -1 Next 7 days, -9 Today, above 0 an own list. -100 means none.
     in property <int> pinned: -100;
 
+    // 0 Inbox, -1 Next 7 days, -2 Done, -3 Trash, -4 Priorities, above 0 an own list.
     in property <int> list;
     in property <string> list-title;
     in property <[ListRow]> lists;
@@ -159,6 +179,14 @@ export global Act {
     callback add-line(text: string);
     callback finish-task(id: int, done: bool);
     callback star(id: int, on: bool);
+    // Opens or closes the suggestions. `keys`: the keyboard was used, so it goes on from there.
+    callback suggest(on: bool, keys: bool);
+    callback pick-task(id: int, keys: bool);
+    // The form for a task that is for today.
+    callback new-today();
+    callback show-due();
+    // Moves the due date of a task to tomorrow.
+    callback tomorrow(id: int);
     callback focus-task(id: int);
     callback restore(id: int);
     pure callback carry(id: int) -> data-transfer;

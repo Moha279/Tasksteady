@@ -1,0 +1,99 @@
+import { ListView } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import { Data, Act, FormKind, TaskRow } from "data.slint";
+import { Keyboard, Label, Small, Nothing, Divider, IconButton, StarButton, CheckBox, NameButton } from "parts.slint";
+
+component MatrixRow inherits VerticalLayout {
+    in property <TaskRow> task;
+    in property <bool> first;
+    if !root.first: Divider { }
+    DragArea {
+        data: Act.carry(root.task.id);
+        allow-move: true;
+        HorizontalLayout {
+            opacity: parent.dragging ? 0.4 : 1;
+            padding-top: 4px;
+            padding-bottom: 4px;
+            spacing: 5px;
+            cross-axis-alignment: center;
+            tick := CheckBox {
+                tint: Theme.quadrant[root.task.quadrant];
+                checked: root.task.done;
+                label: root.task.title;
+                clicked => { Act.finish-task(root.task.id, true); }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                name := NameButton { text: root.task.title; wraps: true; clicked => { Act.edit(FormKind.task, root.task.id); } }
+                if root.task.late || root.task.due == "Today": HorizontalLayout {
+                    padding-left: 3px;
+                    Small { text: root.task.due; color: root.task.late ? Theme.late : Theme.soft; }
+                }
+            }
+            play := IconButton {
+                icon: Icons.play;
+                label: "Focus on " + root.task.title;
+                // `over` lies behind the row, so the parts in front of it take the pointer.
+                opacity: root.task.star || self.has-keyboard || tick.has-keyboard || name.has-keyboard || star.has-keyboard || over.has-hover || self.hover || tick.hover || name.hover || star.hover ? 1 : 0;
+                clicked => { Act.focus-task(root.task.id); }
+            }
+            star := StarButton { on: root.task.star; label: root.task.star ? "Remove " + root.task.title + " from today's plan" : "Add " + root.task.title + " to today's plan"; clicked => { Act.star(root.task.id, !root.task.star); } }
+        }
+        over := TouchArea { z: -1; }
+    }
+}
+
+component Quadrant inherits Rectangle {
+    in property <int> number;
+    in property <[TaskRow]> tasks;
+    background: drop.has-drag ? #eaf2f2 : Theme.paper;
+    border-radius: 8px;
+    clip: true;
+    accessible-role: groupbox;
+    accessible-label: Data.priorities[root.number - 1];
+    Rectangle { y: 0; height: 44px; background: Theme.quadrant[root.number].with-alpha(0.12); }
+    Rectangle { y: 0; height: 4px; background: Theme.quadrant[root.number]; }
+    drop := DropArea {
+        can-drop(event) => { return DragAction.move; }
+        dropped(event) => { Act.drop-task(event.data, root.number); return DragAction.move; }
+        VerticalLayout {
+            padding: 14px;
+            padding-left: 16px;
+            padding-right: 8px;
+            padding-bottom: 8px;
+            HorizontalLayout {
+                height: 28px;
+                padding-right: 8px;
+                cross-axis-alignment: center;
+                Label { text: Data.priorities[root.number - 1]; font-size: 15.5px; font-weight: 700; horizontal-stretch: 1; min-width: 40px; }
+                IconButton { icon: Icons.plus; label: "Add a task here"; background: self.hover ? Theme.tint-hover : Theme.tint; clicked => { Act.add(FormKind.task, root.number); } }
+            }
+            if root.tasks.length == 0: Nothing { text: "Nothing here."; }
+            if root.tasks.length > 0: ListView {
+                property <int> moves: Keyboard.moves;
+                changed moves => { self.content-y = Keyboard.follow(self.absolute-position, self.width, self.height, self.content-y, self.content-height); }
+                for task[i] in root.tasks: HorizontalLayout {
+                    padding-right: 8px;
+                    MatrixRow { task: task; first: i == 0; }
+                }
+            }
+        }
+    }
+}
+
+// Every open task in one of four boxes. Dragging moves it to another one.
+export component Priorities inherits VerticalLayout {
+    spacing: 14px;
+    for top in [1, 3]: HorizontalLayout {
+        spacing: 14px;
+        for side in [0, 1]: Quadrant {
+            number: top + side;
+            tasks: Data.boxes[top + side - 1];
+            preferred-width: 100px;
+            preferred-height: 100px;
+            horizontal-stretch: 1;
+            vertical-stretch: 1;
+        }
+    }
+}

@@ -14,7 +14,7 @@ use tasksteady::notes::{self, Note};
 use tasksteady::score::{self, DayScore};
 use tasksteady::settings::{self, Mode};
 use tasksteady::shortcut::Keys;
-use tasksteady::tasks;
+use tasksteady::{reading, tasks};
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, Weak};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -27,6 +27,16 @@ use windows::Win32::Foundation::HWND;
 pub enum Gone {
     Note(Note),
     Session(Session, Day),
+    /// A task that was ticked off.
+    Done(i64),
+    /// A task in the trash, and whether it was starred.
+    Trash(i64, bool),
+    /// A task and the box it was in.
+    Box(i64, u8),
+    /// A task and its due date.
+    Due(i64, Option<Day>),
+    /// Logged pages and how many.
+    Pages(reading::Before, u32),
 }
 
 pub struct App {
@@ -300,6 +310,7 @@ impl App {
     }
 
     pub fn undo(self: &Rc<Self>) {
+        self.close_message();
         match self.gone.take().map(|(_, gone)| gone) {
             Some(Gone::Note(note)) => {
                 self.check(notes::put_back(&self.db, &note));
@@ -310,6 +321,18 @@ impl App {
             Some(Gone::Session(session, day)) => {
                 if self.store(&session, day).is_some() {
                     self.say(&view::saved_text(&session));
+                }
+                self.refresh();
+            }
+            Some(Gone::Done(id)) => self.change(tasks::set_done(&self.db, id, None)),
+            Some(Gone::Trash(id, star)) => {
+                self.change(tasks::restore(&self.db, id).and_then(|()| tasks::set_star(&self.db, id, star)));
+            }
+            Some(Gone::Box(id, quadrant)) => self.change(tasks::set_quadrant(&self.db, id, quadrant)),
+            Some(Gone::Due(id, due)) => self.change(tasks::set_due(&self.db, id, due)),
+            Some(Gone::Pages(before, logged)) => {
+                if self.check(reading::take_back(&self.db, &before, logged, self.day.get())) == Some(false) {
+                    self.say("The book has changed since");
                 }
                 self.refresh();
             }

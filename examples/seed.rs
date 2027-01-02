@@ -97,7 +97,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         tasks::add(&db, &TaskInput { title: title.into(), quadrant, list_id, due, goal_id })?;
     }
     for id in [1, 3] {
-        tasks::set_star(&db, id, true, today)?;
+        tasks::set_star(&db, id, true)?;
     }
     if large {
         for n in 0..493 {

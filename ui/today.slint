@@ -1,7 +1,7 @@
-import { ListView } from "std-widgets.slint";
+import { ScrollView } from "std-widgets.slint";
 import { Theme, Icons } from "theme.slint";
-import { Data, Act, FormKind, TaskRow, RoutineRow } from "data.slint";
-import { Keyboard, GroupHead, Label, Small, Panel, Nothing, Divider, IconButton, StarButton, CheckBox, Name, NameButton, LinkButton, ProgressLine } from "parts.slint";
+import { Data, Act, FormKind, RoutineRow, TodayRow, TodayKind, TodayGoal, TodayLine } from "data.slint";
+import { Keyboard, Press, GroupHead, HeadMark, Label, Small, Nothing, Divider, Button, IconButton, StarButton, CheckBox, Name, NameButton, LinkButton, ProgressLine } from "parts.slint";
 
 // Shows whether a minutes or pages routine has reached its target. It ticks itself.
 export component AutoMark inherits Rectangle {
@@ -22,6 +22,8 @@ export component RoutineLine inherits VerticalLayout {
     in property <bool> editable: true;
     in property <bool> headings: true;
     in property <length> tall: 37px;
+    // The name of the goal it serves, for those who hear the page.
+    in property <string> goal;
     callback tick(on: bool);
     callback start();
     callback log();
@@ -36,7 +38,7 @@ export component RoutineLine inherits VerticalLayout {
         height: root.tall;
         spacing: 7px;
         cross-axis-alignment: center;
-        if root.entry.kind == 0: CheckBox { checked: root.entry.done; label: root.entry.title; clicked => { root.tick(!root.entry.done); } }
+        if root.entry.kind == 0: CheckBox { checked: root.entry.done; label: root.entry.title + (root.goal == "" ? "" : ", for " + root.goal); clicked => { root.tick(!root.entry.done); } }
         if root.entry.kind != 0: AutoMark { done: root.entry.done; }
         if root.editable: NameButton { text: root.entry.title; done: root.entry.done; clicked => { root.edit(); } }
         if !root.editable: Name { text: root.entry.title; done: root.entry.done; }
@@ -49,82 +51,188 @@ export component RoutineLine inherits VerticalLayout {
     }
 }
 
-component MatrixRow inherits VerticalLayout {
-    in property <TaskRow> task;
-    in property <bool> first;
-    if !root.first: Divider { }
-    DragArea {
-        data: Act.carry(root.task.id);
-        allow-move: true;
-        HorizontalLayout {
-            opacity: parent.dragging ? 0.4 : 1;
-            padding-top: 4px;
-            padding-bottom: 4px;
-            spacing: 5px;
-            cross-axis-alignment: center;
-            tick := CheckBox {
-                tint: Theme.quadrant[root.task.quadrant];
-                checked: root.task.done;
-                label: root.task.title;
-                clicked => { Act.finish-task(root.task.id, true); }
-            }
-            VerticalLayout {
-                horizontal-stretch: 1;
-                alignment: center;
-                name := NameButton { text: root.task.title; wraps: true; clicked => { Act.edit(FormKind.task, root.task.id); } }
-                if root.task.late || root.task.due == "Today": HorizontalLayout {
-                    padding-left: 3px;
-                    Small { text: root.task.due; color: root.task.late ? Theme.late : Theme.soft; }
-                }
-            }
-            play := IconButton {
-                icon: Icons.play;
-                label: "Focus on " + root.task.title;
-                // `over` lies behind the row, so the parts in front of it take the pointer.
-                opacity: root.task.star || self.has-keyboard || tick.has-keyboard || name.has-keyboard || star.has-keyboard || over.has-hover || self.hover || tick.hover || name.hover || star.hover ? 1 : 0;
-                clicked => { Act.focus-task(root.task.id); }
-            }
-            star := StarButton { on: root.task.star; label: root.task.star ? "Remove " + root.task.title + " from today's plan" : "Add " + root.task.title + " to today's plan"; clicked => { Act.star(root.task.id, !root.task.star); } }
+component TaskLine inherits VerticalLayout {
+    in property <TodayRow> entry;
+    Divider { }
+    HorizontalLayout {
+        height: 37px;
+        spacing: 7px;
+        cross-axis-alignment: center;
+        CheckBox {
+            tint: Theme.quadrant[root.entry.task.quadrant];
+            checked: root.entry.task.done;
+            label: root.entry.task.title + (root.entry.goal == "" ? "" : ", for " + root.entry.goal);
+            clicked => { Act.finish-task(root.entry.task.id, !root.entry.task.done); }
         }
-        over := TouchArea { z: -1; }
+        NameButton { text: root.entry.task.title; done: root.entry.task.done; clicked => { Act.edit(FormKind.task, root.entry.task.id); } }
+        if root.entry.note != "": Small { text: root.entry.note; color: root.entry.late ? Theme.late : Theme.soft; }
+        if root.entry.note != "": LinkButton { text: "Tomorrow"; label: "Move " + root.entry.task.title + " to tomorrow"; clicked => { Act.tomorrow(root.entry.task.id); } }
+        if !root.entry.task.done: IconButton { icon: Icons.play; label: "Focus on " + root.entry.task.title; clicked => { Act.focus-task(root.entry.task.id); } }
+        StarButton { on: root.entry.task.star; label: root.entry.task.star ? "Remove " + root.entry.task.title + " from today's plan" : "Add " + root.entry.task.title + " to today's plan"; clicked => { Act.star(root.entry.task.id, !root.entry.task.star); } }
     }
 }
 
-component Quadrant inherits Rectangle {
-    in property <int> number;
-    in property <[TaskRow]> tasks;
-    background: drop.has-drag ? #eaf2f2 : Theme.paper;
-    border-radius: 8px;
-    clip: true;
-    accessible-role: groupbox;
-    accessible-label: Data.priorities[root.number - 1];
-    Rectangle { y: 0; height: 44px; background: Theme.quadrant[root.number].with-alpha(0.12); }
-    Rectangle { y: 0; height: 4px; background: Theme.quadrant[root.number]; }
-    drop := DropArea {
-        can-drop(event) => { return DragAction.move; }
-        dropped(event) => { Act.drop-task(event.data, root.number); return DragAction.move; }
-        VerticalLayout {
-            padding: 14px;
-            padding-left: 16px;
-            padding-right: 8px;
-            padding-bottom: 8px;
-            HorizontalLayout {
-                height: 28px;
-                padding-right: 8px;
-                cross-axis-alignment: center;
-                Label { text: Data.priorities[root.number - 1]; font-size: 15.5px; font-weight: 700; horizontal-stretch: 1; min-width: 40px; }
-                IconButton { icon: Icons.plus; label: "Add a task here"; background: self.hover ? Theme.tint-hover : Theme.tint; clicked => { Act.add(FormKind.task, root.number); } }
-            }
-            if root.tasks.length == 0: Nothing { text: "Nothing here."; }
-            if root.tasks.length > 0: ListView {
-                property <int> moves: Keyboard.moves;
-                changed moves => { self.content-y = Keyboard.follow(self.absolute-position, self.width, self.height, self.content-y, self.content-height); }
-                for task[i] in root.tasks: HorizontalLayout {
-                    padding-right: 8px;
-                    MatrixRow { task: task; first: i == 0; }
-                }
-            }
+// Tells its row to take the keyboard when Rust asks for it. The row it was on is gone then.
+component Waiting inherits Rectangle {
+    in property <int> index;
+    callback take();
+    width: 0px;
+    height: 0px;
+    // A moment later, because a row that was just made cannot take it yet.
+    Timer {
+        interval: 1ms;
+        running: Data.today-focus == root.index;
+        triggered => { Data.today-focus = -1; root.take(); }
+    }
+}
+
+component Choose inherits Press {
+    in property <int> index;
+    in property <string> text;
+    label: root.text;
+    height: 34px;
+    background: self.hover ? Theme.tint : transparent;
+    clicked => { Act.suggest(true, root.has-keyboard); }
+    Waiting { index: root.index; take => { root.focus(); } }
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: root.width / 1px;
+        viewbox-height: root.height / 1px;
+        fit: fill;
+        commands: "M1 1H" + (root.width / 1px - 1) + "V" + (root.height / 1px - 1) + "H1Z";
+        stroke: Theme.edge;
+        stroke-width: 1px;
+        stroke-dash-array: [4px, 4px];
+    }
+    Label { x: 12px; width: parent.width - 24px; height: 100%; text: "+ " + root.text; color: Theme.kept; font-weight: 600; }
+}
+
+component Suggestion inherits Press {
+    in property <int> index;
+    in property <TodayRow> entry;
+    label: "Add " + root.entry.task.title + " to today's plan";
+    height: 37px;
+    background: self.hover ? Theme.tint : Theme.ground;
+    clicked => { Act.pick-task(root.entry.task.id, root.has-keyboard); }
+    Waiting { index: root.index; take => { root.focus(); } }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 12px;
+        Label { text: root.entry.task.title; horizontal-stretch: 1; min-width: 40px; }
+        Small {
+            text: root.entry.note != "" ? root.entry.note : root.entry.task.quadrant == 4 ? "" : Data.priorities[root.entry.task.quadrant - 1];
+            color: root.entry.late ? Theme.late : Theme.soft;
+            max-width: root.width / 2;
+            overflow: elide;
         }
+    }
+}
+
+component Section inherits HorizontalLayout {
+    in property <string> text;
+    height: 38px;
+    padding-top: 6px;
+    spacing: 9px;
+    cross-axis-alignment: center;
+    HeadMark { }
+    Label { text: root.text; font-size: 16px; font-weight: 700; horizontal-stretch: 1; min-width: 40px; }
+    @children
+}
+
+component Row inherits Rectangle {
+    in property <TodayRow> entry;
+    in property <int> index;
+    if root.entry.kind == TodayKind.section: Section {
+        y: 0;
+        text: root.entry.text;
+        if root.entry.text == "Routines": Button { text: "Add routine"; clicked => { Act.add(FormKind.routine, 0); } }
+    }
+    if root.entry.kind == TodayKind.task: TaskLine { y: 0; entry: root.entry; }
+    if root.entry.kind == TodayKind.choose: Choose { y: 2px; text: root.entry.text; index: root.index; }
+    if root.entry.kind == TodayKind.option: Suggestion { y: 0; entry: root.entry; index: root.index; }
+    if root.entry.kind == TodayKind.chooser-end: HorizontalLayout {
+        y: 0;
+        height: 38px;
+        spacing: 8px;
+        alignment: start;
+        cross-axis-alignment: center;
+        first := Button { text: "New task"; clicked => { Act.new-today(); } }
+        LinkButton { text: "Close"; clicked => { Act.suggest(false, self.has-keyboard); } }
+        Waiting { index: root.index; take => { first.focus(); } }
+    }
+    if root.entry.kind == TodayKind.more: HorizontalLayout {
+        y: 0;
+        height: 38px;
+        alignment: start;
+        cross-axis-alignment: center;
+        LinkButton { text: root.entry.text; clicked => { Act.show-due(); } }
+    }
+    if root.entry.kind == TodayKind.part: GroupHead {
+        y: 2px;
+        text: root.entry.text;
+        folded: root.entry.routine.folded;
+        inside: root.entry.routine.inside;
+        clicked => { Act.fold(root.entry.text); }
+    }
+    if root.entry.kind == TodayKind.routine: RoutineLine {
+        y: 0;
+        entry: root.entry.routine;
+        goal: root.entry.goal;
+        headings: false;
+        tick(on) => { Act.tick-routine(root.entry.routine.id, on); }
+        start => { Act.focus-routine(root.entry.routine.id); }
+        log => { Act.add(FormKind.log-pages, root.entry.routine.book); }
+        edit => { Act.edit(FormKind.routine, root.entry.routine.id); }
+    }
+    if root.entry.kind == TodayKind.nothing: Nothing { y: 0; width: 100%; height: 38px; text: root.entry.text; vertical-alignment: center; horizontal-alignment: left; }
+}
+
+// A curve that leaves its row and arrives at the dot level.
+component Curve inherits Path {
+    in property <length> from;
+    in property <length> to;
+    property <length> edge: 3px;
+    property <float> start: (root.from < root.to ? root.edge : root.height - root.edge) / 1px;
+    property <float> end: (root.from < root.to ? root.height - root.edge : root.edge) / 1px;
+    property <float> across: root.width / 1px;
+    x: 0;
+    y: min(root.from, root.to) - root.edge;
+    height: abs(root.to - root.from) + 2 * root.edge;
+    viewbox-width: root.across;
+    viewbox-height: root.height / 1px;
+    fit: fill;
+    MoveTo { x: 0; y: root.start; }
+    CubicTo { control-1-x: root.across / 2; control-1-y: root.start; control-2-x: root.across / 2; control-2-y: root.end; x: root.across; y: root.end; }
+}
+
+// Pale until its row is done. Then the full colour runs to the goal, once.
+component Thread inherits Rectangle {
+    in property <TodayLine> line;
+    Curve { width: root.width; from: root.line.from; to: root.line.to; stroke: Theme.goal[root.line.tint].with-alpha(0.4); stroke-width: 2px; }
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: root.line.done ? root.width : 0px;
+        height: 100%;
+        clip: true;
+        animate width { duration: 450ms; easing: ease-out; }
+        Curve { width: root.width; from: root.line.from; to: root.line.to; stroke: Theme.goal[root.line.tint]; stroke-width: 3.5px; }
+    }
+}
+
+component Served inherits Rectangle {
+    in property <TodayGoal> goal;
+    height: 66px;
+    Rectangle { x: -20px; y: 13px; width: 11px; height: 11px; border-radius: 5.5px; background: Theme.goal[root.goal.tint]; }
+    VerticalLayout {
+        padding-top: 5px;
+        alignment: start;
+        spacing: 1px;
+        NameButton { text: root.goal.title; bold: true; clicked => { Act.edit(FormKind.goal, root.goal.id); } }
+        if root.goal.bar: HorizontalLayout { padding-left: 3px; ProgressLine { value: root.goal.value; fill: Theme.goal[root.goal.tint]; } }
+        HorizontalLayout { padding-left: 3px; Small { text: root.goal.words; overflow: elide; horizontal-stretch: 1; } }
     }
 }
 
@@ -138,41 +246,41 @@ export component Today inherits VerticalLayout {
         LinkButton { text: Data.pinned == -9 ? "Unpin" : "Pin on screen"; clicked => { Act.pin(-9); } }
         Rectangle { horizontal-stretch: 1; }
         ProgressLine { width: 150px; height: 7px; background: #cbd8d8; value: Data.planned == 0 ? 0 : Data.kept / Data.planned; }
-        Label { text: "Today's plan: " + Data.kept + " of " + Data.planned + " done"; overflow: clip; accessible-role: text; accessible-label: self.text; }
+        Label { text: Data.today-words; overflow: clip; accessible-role: text; accessible-label: self.text; }
     }
-    HorizontalLayout {
-        spacing: 14px;
+    Rectangle {
         vertical-stretch: 1;
-        Panel {
-            width: 296px;
-            heading: "Routines";
-            add: "Add routine";
-            add-clicked => { Act.add(FormKind.routine, 0); }
-            if Data.routines.length == 0: Nothing { text: "No routines today. Add one for every day."; vertical-stretch: 1; }
-            if Data.routines.length > 0: ListView {
+        background: Theme.paper;
+        border-radius: 8px;
+        clip: true;
+        FocusScope {
+            focus-on-click: false;
+            key-pressed(event) => {
+                if (event.text == Key.Escape && Data.choosing) { Act.suggest(false, true); return accept; }
+                reject
+            }
+            // Everything lies in one place that scrolls, so a line always ends at its row.
+            ScrollView {
                 property <int> moves: Keyboard.moves;
                 changed moves => { self.content-y = Keyboard.follow(self.absolute-position, self.width, self.height, self.content-y, self.content-height); }
-                for row in Data.routines: RoutineLine {
-                    entry: row;
-                    tick(on) => { Act.tick-routine(row.id, on); }
-                    start => { Act.focus-routine(row.id); }
-                    log => { Act.add(FormKind.log-pages, row.book); }
-                    edit => { Act.edit(FormKind.routine, row.id); }
-                }
-            }
-        }
-        VerticalLayout {
-            horizontal-stretch: 1;
-            spacing: 14px;
-            for top in [1, 3]: HorizontalLayout {
-                spacing: 14px;
-                for side in [0, 1]: Quadrant {
-                    number: top + side;
-                    tasks: Data.boxes[top + side - 1];
-                    preferred-width: 100px;
-                    preferred-height: 100px;
-                    horizontal-stretch: 1;
-                    vertical-stretch: 1;
+                content-width: self.width;
+                content-height: max(self.height, Data.today-height + 24px);
+                page := Rectangle {
+                    property <length> goals: clamp(self.width * 0.28, 250px, 340px);
+                    property <length> threads: clamp(self.width * 0.1, 80px, 140px);
+                    property <length> rows: min(760px, self.width - self.goals - self.threads - 46px);
+                    width: parent.width;
+                    height: max(parent.height, Data.today-height + 24px);
+                    for row[i] in Data.today-rows: Row { x: 16px; y: 8px + row.y; width: page.rows; height: 38px; entry: row; index: i; }
+                    for line in Data.today-lines: Thread { x: 20px + page.rows; y: 8px; width: page.threads - 8px; height: parent.height - 8px; line: line; }
+                    Section { x: 16px + page.rows + page.threads; y: 8px; width: page.goals; text: "Goals"; }
+                    if Data.today-goals.length == 0: Nothing {
+                        x: 16px + page.rows + page.threads;
+                        y: 46px;
+                        width: page.goals;
+                        text: "Give a task or routine a goal to see what it is for.";
+                    }
+                    for goal in Data.today-goals: Served { x: 32px + page.rows + page.threads - 8px; y: 8px + goal.y; width: page.goals - 8px; goal: goal; }
                 }
             }
         }

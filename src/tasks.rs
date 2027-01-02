@@ -1,9 +1,12 @@
 use crate::db::{Day, Db};
+use crate::goals;
 use chrono::Days;
 use rusqlite::{OptionalExtension, Params, Result, Row, params};
+use std::collections::HashSet;
 
-pub const MAX_STARS: usize = 3;
 pub const DONE_LIMIT: usize = 500;
+/// A short list is easier to choose from.
+const SUGGESTIONS: usize = 5;
 const TRASH_DAYS: u64 = 30;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -108,14 +111,15 @@ pub fn set_quadrant(db: &Db, id: i64, q: u8) -> Result<()> {
     Ok(())
 }
 
-/// Returns false when three other tasks already have a star.
-pub fn set_star(db: &Db, id: i64, on: bool, today: Day) -> Result<bool> {
-    let others = starred(db, today)?.iter().filter(|t| t.id != id).count();
-    if on && others >= MAX_STARS {
-        return Ok(false);
-    }
+pub fn set_due(db: &Db, id: i64, due: Option<Day>) -> Result<()> {
+    db.conn.execute("UPDATE task SET due = ?2 WHERE id = ?1", params![id, due])?;
+    Ok(())
+}
+
+/// A star puts the task into the plan of today.
+pub fn set_star(db: &Db, id: i64, on: bool) -> Result<()> {
     db.conn.execute("UPDATE task SET star = ?2 WHERE id = ?1", params![id, on])?;
-    Ok(true)
+    Ok(())
 }
 
 /// Starred tasks that are open or were finished on `today`.
@@ -174,6 +178,38 @@ pub fn pinned_today(db: &Db, today: Day) -> Result<Vec<Task>> {
     select(db, "(star = 1 OR due <= ?1) AND done_day IS NULL AND deleted_day IS NULL", ORDER, [today])
 }
 
+/// Open tasks that are late or due today and not in the plan of today, the oldest first.
+pub fn due(db: &Db, today: Day) -> Result<Vec<Task>> {
+    select(db, "due <= ?1 AND star = 0 AND done_day IS NULL AND deleted_day IS NULL", " ORDER BY due, quadrant, id", [today])
+}
+
+/// Why a task is suggested for today.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Why {
+    Late,
+    Today,
+    /// The next step of a goal, by its title.
+    Next(String),
+    Open,
+}
+
+/// A few open tasks to choose from for today, the most pressing first.
+pub fn suggestions(db: &Db, today: Day) -> Result<Vec<(Task, Why)>> {
+    let mut all: Vec<(Task, Why)> = due(db, today)?
+        .into_iter()
+        .map(|t| if t.due < Some(today) { (t, Why::Late) } else { (t, Why::Today) })
+        .collect();
+    let open = select(db, "star = 0 AND done_day IS NULL AND deleted_day IS NULL", ORDER, [])?;
+    for goal in goals::open_goals(db)? {
+        all.extend(open.iter().find(|t| t.goal_id == Some(goal.id)).map(|t| (t.clone(), Why::Next(goal.title))));
+    }
+    all.extend(open.into_iter().map(|t| (t, Why::Open)));
+    let mut seen = HashSet::new();
+    all.retain(|(t, _)| seen.insert(t.id));
+    all.truncate(SUGGESTIONS);
+    Ok(all)
+}
+
 /// Open tasks to choose from for a focus session.
 pub fn to_focus(db: &Db) -> Result<Vec<Task>> {
     // shortcut: a longer list to choose from helps nobody. Every task can also be started from its own row.
@@ -204,6 +240,7 @@ pub fn delete_list(db: &Db, id: i64) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::day::Quarter;
     use crate::db::open_memory;
 
     fn day(m: u32, d: u32) -> Day {
@@ -254,7 +291,7 @@ mod tests {
         ] {
             add(&db, &TaskInput { due, ..input(title, q) }).unwrap();
         }
-        set_star(&db, 5, true, day(2, 11)).unwrap();
+        set_star(&db, 5, true).unwrap();
         let all = in_list(&db, &ListRef::Inbox, day(2, 11)).unwrap();
         assert_eq!(titles(&all), ["q1 star", "q1 soon", "q1 later", "q1 no date", "q2"]);
     }
@@ -270,28 +307,50 @@ mod tests {
     }
 
     #[test]
-    fn stars() {
+    fn any_number_of_tasks_can_be_for_today() {
         let db = open_memory();
         let today = day(2, 11);
-        for n in 1..=4 {
+        for n in 1..=7 {
             add(&db, &input(&format!("task {n}"), 1)).unwrap();
+            set_star(&db, n, true).unwrap();
         }
-        for id in 1..=3 {
-            assert!(set_star(&db, id, true, today).unwrap());
-        }
-        assert!(set_star(&db, 3, true, today).unwrap(), "a second click changes nothing");
-        assert!(!set_star(&db, 4, true, today).unwrap());
-
+        set_star(&db, 7, false).unwrap();
         set_done(&db, 1, Some(today)).unwrap();
-        assert_eq!(starred(&db, today).unwrap().len(), 3);
-        assert!(!set_star(&db, 4, true, today).unwrap(), "a finished one still counts today");
+        assert_eq!(starred(&db, today).unwrap().len(), 6, "a finished one still counts today");
 
         let tomorrow = day(2, 12);
-        assert_eq!(titles(&starred(&db, tomorrow).unwrap()), ["task 2", "task 3"]);
+        assert_eq!(starred(&db, tomorrow).unwrap().len(), 5);
         drop_finished_stars(&db, tomorrow).unwrap();
-        assert!(set_star(&db, 4, true, tomorrow).unwrap());
         set_done(&db, 1, None).unwrap();
-        assert_eq!(starred(&db, tomorrow).unwrap().len(), 3, "reopening does not bring a fourth star");
+        assert_eq!(starred(&db, tomorrow).unwrap().len(), 5, "reopening does not bring its star back");
+    }
+
+    #[test]
+    fn suggestions_come_in_order() {
+        let db = open_memory();
+        let q = Quarter { year: 2027, q: 1 };
+        let (run, site) = (goals::add(&db, "Run", q, None).unwrap(), goals::add(&db, "Website", q, None).unwrap());
+        let over = goals::add(&db, "Over", q, None).unwrap();
+        goals::set_done(&db, over, Some(day(2, 1))).unwrap();
+        let today = day(2, 11);
+        let new = |title: &str, quadrant, due, goal_id| add(&db, &TaskInput { title: title.into(), quadrant, list_id: None, due, goal_id }).unwrap();
+        new("other", 4, None, None);
+        new("important", 2, None, Some(over));
+        new("run later", 4, None, Some(run));
+        new("run first", 2, Some(day(2, 20)), Some(run));
+        new("site, today", 3, Some(today), Some(site));
+        new("late", 4, Some(day(2, 9)), None);
+        set_star(&db, new("starred", 1, Some(day(2, 1)), None), true).unwrap();
+        set_done(&db, new("done", 1, Some(day(2, 1)), None), Some(today)).unwrap();
+        delete(&db, new("deleted", 1, Some(day(2, 1)), None), today).unwrap();
+        let found = suggestions(&db, today).unwrap();
+        let found: Vec<_> = found.iter().map(|(t, why)| (t.title.as_str(), why.clone())).collect();
+        let next = Why::Next("Run".into());
+        assert_eq!(
+            found,
+            [("late", Why::Late), ("site, today", Why::Today), ("run first", next), ("important", Why::Open), ("other", Why::Open)]
+        );
+        assert_eq!(titles(&due(&db, today).unwrap()), ["late", "site, today"]);
     }
 
     #[test]
@@ -300,7 +359,7 @@ mod tests {
         for q in [1, 2, 2, 4, 4, 4] {
             add(&db, &input("t", q)).unwrap();
         }
-        set_star(&db, 1, true, day(2, 11)).unwrap();
+        set_star(&db, 1, true).unwrap();
         set_done(&db, 4, Some(day(2, 11))).unwrap();
         delete(&db, 5, day(2, 11)).unwrap();
         assert_eq!(matrix(&db).unwrap().map(|q| q.len()), [1, 2, 0, 1]);
@@ -316,7 +375,7 @@ mod tests {
         add(&db, &TaskInput { due: Some(day(2, 12)), ..input("tomorrow", 1) }).unwrap();
         add(&db, &input("someday", 1)).unwrap();
         add(&db, &TaskInput { due: Some(day(2, 11)), ..input("done", 1) }).unwrap();
-        set_star(&db, 1, true, day(2, 11)).unwrap();
+        set_star(&db, 1, true).unwrap();
         set_done(&db, 5, Some(day(2, 11))).unwrap();
         assert_eq!(titles(&pinned_today(&db, day(2, 11)).unwrap()), ["late", "star"]);
     }
@@ -369,7 +428,7 @@ mod tests {
         let (later, urgent, done, starred) = (add("later", 4), add("urgent", 1), add("done", 1), add("starred", 3));
         let today = Day::from_ymd_opt(2027, 2, 11).unwrap();
         set_done(&db, done, Some(today)).unwrap();
-        set_star(&db, starred, true, today).unwrap();
+        set_star(&db, starred, true).unwrap();
         let ids: Vec<i64> = to_focus(&db).unwrap().iter().map(|t| t.id).collect();
         assert_eq!(ids, [starred, urgent, later]);
         for n in 0..50 {
