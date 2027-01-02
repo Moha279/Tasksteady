@@ -282,8 +282,11 @@ pub fn book_rows(db: &Db, finished: bool) -> Result<Vec<BookRow>> {
 }
 
 pub fn week_goal_rows(db: &Db, today: Day) -> Result<Vec<CheckRow>> {
-    let row = |g: goals::WeekGoal| CheckRow { id: g.id as i32, title: g.title.into(), done: g.done_day.is_some() };
-    Ok(goals::week_goals(db, today)?.into_iter().map(row).collect())
+    Ok(check_rows(goals::week_goals(db, today)?))
+}
+
+pub fn check_rows(goals: Vec<goals::WeekGoal>) -> Vec<CheckRow> {
+    goals.into_iter().map(|g| CheckRow { id: g.id as i32, title: g.title.into(), done: g.done_day.is_some() }).collect()
 }
 
 pub fn wish_rows(db: &Db) -> Result<Vec<CheckRow>> {

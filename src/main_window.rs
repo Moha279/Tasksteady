@@ -5,7 +5,7 @@ use crate::app::{App, Gone, on, when_created};
 use crate::{Act, Data, Date, Form, FormKind, MainWindow, TodayKind, today, view, win};
 use crate::{BookRow, CheckRow, CopyRow, GoalRow, HomeDay, ListRow, NoteRow, PinRow, QuarterRow, SessionRow, SubjectRow, TaskRow, TodayGoal, TodayLine, TodayRow, WeekLine};
 use chrono::{Datelike, Days};
-use tasksteady::day::{Day, Quarter};
+use tasksteady::day::{Day, Quarter, week_start};
 use tasksteady::db::Db;
 use tasksteady::focus::{self, Phase, Rest, Source, Target};
 use tasksteady::reading::{Logged, NewBook};
@@ -23,6 +23,7 @@ pub const HOME: i32 = 4;
 pub const FOCUS: i32 = 5;
 pub const NOTES: i32 = 6;
 pub const SETTINGS: i32 = 7;
+pub const REVIEW: i32 = 8;
 
 /// What the user looks at. Kept while the window is closed, so it opens at the same place.
 pub struct Place {
@@ -39,6 +40,8 @@ pub struct Place {
     /// The subject shown on Focus. 0 is all focus time.
     pub subject: Cell<i64>,
     pub weeks_back: Cell<i32>,
+    /// The Monday of the week on Review. `None` is this week.
+    pub review: Cell<Option<Day>>,
 }
 
 impl Place {
@@ -53,13 +56,18 @@ impl Place {
             month: Cell::new(false),
             subject: Cell::new(0),
             weeks_back: Cell::new(0),
+            review: Cell::new(None),
         }
     }
 
-    /// Goals moves on to the new year if it showed the current one.
+    /// Goals moves on to the new year if it showed the current one. An open Review keeps its week, as someone may be writing.
     pub fn new_day(&self, before: Day, now: Day) {
         if self.year.get() == before.year() {
             self.year.set(now.year());
+        }
+        if self.tab.get() == REVIEW {
+            let shown = self.review.get().unwrap_or(week_start(before));
+            self.review.set(Some(shown).filter(|week| *week != week_start(now)));
         }
     }
 }
@@ -84,8 +92,10 @@ pub struct Main {
     books: Rows<BookRow>,
     finished: Rows<BookRow>,
     week: Rows<WeekLine>,
-    week_goals: Rows<CheckRow>,
+    pub week_goals: Rows<CheckRow>,
     wishes: Rows<CheckRow>,
+    pub review_progress: Rows<TodayGoal>,
+    pub review_still: Rows<TodayGoal>,
     quarters: Rows<QuarterRow>,
     pub plan: Rows<PinRow>,
     pub home_days: Rows<HomeDay>,
@@ -172,6 +182,7 @@ impl App {
             return;
         }
         self.place.choosing.set(false);
+        self.place.review.set(None);
         let result = (|| {
             let window = MainWindow::new()?;
             window.set_picture(crate::app::icon(64));
@@ -188,6 +199,8 @@ impl App {
                 week: Rows::default(),
                 week_goals: Rows::default(),
                 wishes: Rows::default(),
+                review_progress: Rows::default(),
+                review_still: Rows::default(),
                 quarters: Rows::default(),
                 plan: Rows::default(),
                 home_days: Rows::default(),
@@ -283,6 +296,7 @@ impl App {
             FOCUS => self.fill_focus(main)?,
             NOTES => self.fill_notes(main)?,
             SETTINGS => self.fill_settings(main)?,
+            REVIEW => self.fill_review(main)?,
             _ => self.fill_goals(main, &data)?,
         }
         Ok(())
@@ -380,6 +394,8 @@ impl App {
             app.place.choosing.set(false);
             app.wait_for_keys(false);
             app.check_day();
+            // After the new day, which keeps the week of an open page.
+            app.place.review.set(None);
             app.refresh_main();
         });
         on!(self, act, on_pin, |app, key| app.toggle_pin(key));
@@ -464,6 +480,7 @@ impl App {
         on!(self, act, on_delete_note, |app, id| app.delete_note(id as i64));
         on!(self, act, on_float_note, |app, id| app.float_from_page(id as i64));
         self.connect_settings(&act);
+        self.connect_review(&act);
         on!(self, act, on_undo, |app| app.undo());
         on!(self, act, on_tick_routine, |app, id, on| app.change(routines::set_tick(&app.db, id as i64, app.day.get(), on)));
         on!(self, act, on_focus_routine, |app, id| app.focus_routine(id as i64));
@@ -974,6 +991,11 @@ impl From<rusqlite::Error> for Refusal {
 }
 
 impl Main {
+    /// The place of an open goal in the form's list.
+    pub fn goal_choice(&self, id: i64) -> i32 {
+        position(&self.choices.borrow().goals, Some(id))
+    }
+
     fn show_models(&self) {
         let data = Data::get(&self.window);
         data.set_today_rows(self.today_rows.clone().into());
@@ -988,6 +1010,8 @@ impl Main {
         data.set_week(self.week.clone().into());
         data.set_week_goals(self.week_goals.clone().into());
         data.set_wishes(self.wishes.clone().into());
+        data.set_review_progress(self.review_progress.clone().into());
+        data.set_review_still(self.review_still.clone().into());
         data.set_quarters(self.quarters.clone().into());
         data.set_plan(self.plan.clone().into());
         data.set_home_days(self.home_days.clone().into());

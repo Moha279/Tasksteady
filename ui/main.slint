@@ -10,6 +10,7 @@ import { Goals } from "goals.slint";
 import { Home } from "home.slint";
 import { Focus } from "focus.slint";
 import { Notes } from "notes.slint";
+import { Review } from "review.slint";
 import { Settings } from "settings.slint";
 
 component Tab inherits Press {
@@ -58,7 +59,7 @@ export component MainWindow inherits Window {
                 padding-left: 14px;
                 spacing: 8px;
                 alignment: start;
-                for page in [{ name: "Home", key: 4 }, { name: "Today", key: 0 }, { name: "Tasks", key: 1 }, { name: "Focus", key: 5 }, { name: "Routines", key: 2 }, { name: "Goals", key: 3 }, { name: "Notes", key: 6 }]: Tab { name: page.name; key: page.key; }
+                for page in [{ name: "Home", key: 4 }, { name: "Today", key: 0 }, { name: "Tasks", key: 1 }, { name: "Focus", key: 5 }, { name: "Routines", key: 2 }, { name: "Goals", key: 3 }, { name: "Review", key: 8 }, { name: "Notes", key: 6 }]: Tab { name: page.name; key: page.key; }
             }
             HorizontalLayout {
                 x: parent.width - self.width - 14px;
@@ -84,6 +85,7 @@ export component MainWindow inherits Window {
                 if Data.tab == 5: Focus { low: root.height < 680px; }
                 if Data.tab == 6: Notes { }
                 if Data.tab == 7: Settings { }
+                if Data.tab == 8: Review { }
             }
             if Data.message != "": Rectangle {
                 y: parent.height - self.height - 24px;

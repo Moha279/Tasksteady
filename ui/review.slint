@@ -1,0 +1,149 @@
+import { ListView, ScrollView } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import { Data, Act, FormKind, TodayGoal } from "data.slint";
+import { Keyboard, Label, Small, Panel, Nothing, Divider, Button, IconButton, NameButton } from "parts.slint";
+import { WeekGoalLine } from "goals.slint";
+
+component Group inherits Small {
+    height: 28px;
+    font-size: 13.5px;
+    font-weight: 600;
+}
+
+component GoalLine inherits VerticalLayout {
+    in property <TodayGoal> goal;
+    in property <bool> moved;
+    Divider { }
+    HorizontalLayout {
+        height: 37px;
+        spacing: 7px;
+        cross-axis-alignment: center;
+        Rectangle { width: 11px; height: 11px; border-radius: 5.5px; background: Theme.goal[root.goal.tint]; }
+        NameButton { text: root.goal.title; bold: true; clicked => { Act.edit(FormKind.goal, root.goal.id); } }
+        if root.moved: Small { text: root.goal.words; }
+        if !root.moved: Button { text: "Add task"; label: "Add task for " + root.goal.title; clicked => { Act.add-step(root.goal.id); } }
+    }
+}
+
+// Three lines show, more of them scroll.
+component NoteBox inherits VerticalLayout {
+    in property <string> question;
+    in-out property <string> text;
+    callback edited();
+    Small { height: 22px; text: root.question; font-size: 13.5px; }
+    Rectangle {
+        height: 72px;
+        border-radius: 5px;
+        border-width: input.has-focus ? 2px : 1px;
+        border-color: input.has-focus ? Theme.kept : Theme.edge;
+        area := Flickable {
+            x: 9px;
+            y: 6px;
+            width: parent.width - 18px;
+            height: parent.height - 12px;
+            content-width: self.width;
+            content-height: input.height;
+            mouse-drag-pan-enabled: false;
+            input := TextInput {
+                width: 100%;
+                height: max(area.height, self.preferred-height);
+                text <=> root.text;
+                color: Theme.ink;
+                font-size: 14.5px;
+                single-line: false;
+                wrap: word-wrap;
+                selection-background-color: Theme.kept;
+                selection-foreground-color: white;
+                accessible-role: text-input;
+                accessible-label: root.question;
+                edited => { root.edited(); }
+                // Scrolls until the line with the cursor shows.
+                cursor-position-changed(p) => {
+                    if (p.y < -area.content-y) { area.content-y = -p.y; }
+                    if (p.y + 20px > area.height - area.content-y) { area.content-y = min(0px, area.height - p.y - 20px); }
+                }
+            }
+        }
+    }
+}
+
+export component Review inherits VerticalLayout {
+    spacing: 14px;
+    HorizontalLayout {
+        height: 32px;
+        spacing: 10px;
+        cross-axis-alignment: center;
+        Label { text: Data.review-title; font-size: 22px; font-weight: 700; overflow: clip; }
+        Small { text: Data.review-dates; font-size: 15px; horizontal-stretch: 1; }
+        IconButton { icon: Icons.back; label: "Previous week"; enabled: Data.review-earlier; opacity: self.enabled ? 1 : 0.3; clicked => { Act.turn-review(-1); } }
+        IconButton { icon: Icons.next; label: "Next week"; enabled: !Data.review-now; opacity: self.enabled ? 1 : 0.3; clicked => { Act.turn-review(1); } }
+    }
+    HorizontalLayout {
+        property <length> half: (self.width - self.spacing) / 2.25;
+        vertical-stretch: 1;
+        spacing: 14px;
+        Panel {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            heading: "What happened";
+            Rectangle {
+                height: 52px;
+                // Hours and minutes need more room than a number.
+                for figure[i] in Data.review-figures: Rectangle {
+                    x: [0, 0.22, 0.54, 0.79][i] * parent.width;
+                    width: [0.22, 0.32, 0.25, 0.21][i] * parent.width;
+                    height: 100%;
+                    Label { y: 0; width: 100%; height: 26px; text: figure.value; font-family: Theme.number-font; font-size: 20px; font-weight: 600; }
+                    Small { y: 26px; width: 100%; height: 18px; text: figure.words; }
+                }
+            }
+            Divider { }
+            if Data.review-empty != "": VerticalLayout {
+                padding-top: 6px;
+                spacing: 6px;
+                Nothing { text: Data.review-empty; }
+                if Data.review-now: HorizontalLayout { alignment: start; Button { text: "Open Goals"; clicked => { Act.tab(3); } } }
+                Rectangle { }
+            }
+            if Data.review-empty == "": ScrollView {
+                property <int> moves: Keyboard.moves;
+                changed moves => { self.content-y = Keyboard.follow(self.absolute-position, self.width, self.height, self.content-y, self.content-height); }
+                vertical-stretch: 1;
+                VerticalLayout {
+                    alignment: start;
+                    padding-right: 10px;
+                    if Data.review-progress.length > 0: Group { text: "Progress"; }
+                    for goal in Data.review-progress: GoalLine { goal: goal; moved: true; }
+                    if Data.review-still.length > 0: Group { text: "No progress"; }
+                    for goal in Data.review-still: GoalLine { goal: goal; }
+                }
+            }
+        }
+        VerticalLayout {
+            width: parent.half;
+            spacing: 14px;
+            Panel {
+                heading: "Notes";
+                vertical-stretch: 0;
+                // Each week has its own boxes, so Ctrl+Z cannot bring back the text of another week.
+                for week in [Data.review-week]: VerticalLayout {
+                    spacing: 6px;
+                    NoteBox { question: "What worked?"; text <=> Data.review-worked; edited => { Act.review-typed(week, Data.review-worked, Data.review-change); } }
+                    NoteBox { question: "What will you change?"; text <=> Data.review-change; edited => { Act.review-typed(week, Data.review-worked, Data.review-change); } }
+                }
+            }
+            Panel {
+                heading: "Weekly goals";
+                add: Data.review-now ? "Add goal" : "";
+                add-clicked => { Act.add(FormKind.week-goal, 0); }
+                vertical-stretch: 1;
+                if Data.week-goals.length == 0: Nothing { text: Data.review-now ? "What do you want to achieve this week?" : "No weekly goals reached."; vertical-stretch: 1; }
+                if Data.week-goals.length > 0: ListView {
+                    property <int> moves: Keyboard.moves;
+                    changed moves => { self.content-y = Keyboard.follow(self.absolute-position, self.width, self.height, self.content-y, self.content-height); }
+                    for goal[i] in Data.week-goals: WeekGoalLine { goal: goal; first: i == 0; past: !Data.review-now; }
+                }
+            }
+        }
+    }
+}

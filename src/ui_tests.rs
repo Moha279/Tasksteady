@@ -1,12 +1,13 @@
 //! Runs the real screens without a native window.
 
 use crate::main_window::sync;
-use crate::{view, Act, Bar, CopyRow, Data, EdgeWindow, EyeWarningWindow, Figure, Form, FormKind, HomeDay, LineKind, MainWindow, NoteRow, SessionRow, NoteWindow, PinnedWindow, SubjectRow, TaskRow, TimerState, TimerWindow, TodayKind};
+use crate::{main_window, view, Act, Bar, CopyRow, Data, EdgeWindow, EyeWarningWindow, Figure, Form, FormKind, HomeDay, LineKind, MainWindow, NoteRow, SessionRow, NoteWindow, PinnedWindow, SubjectRow, TaskRow, TimerState, TimerWindow, TodayKind};
 use crate::app::App;
+use tasksteady::day::{self, Day};
 use tasksteady::db::Db;
 use tasksteady::routines::{self, EVERY_DAY, Kind, Part, Routine};
 use tasksteady::tasks::{self, TaskInput};
-use tasksteady::{db, goals, notes, settings};
+use tasksteady::{db, goals, notes, review, settings};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Key, Platform, PointerEventButton, WindowAdapter, WindowEvent};
 use slint::{ComponentHandle, Global, LogicalPosition, Model, ModelRc, PhysicalSize, PlatformError, Rgb8Pixel, VecModel};
@@ -973,10 +974,10 @@ fn every_tab_stays_where_it_was_and_settings_is_at_the_right_end() {
     let screen = Screen::open(4, 0);
     let tabs: Seen<i32> = seen!(screen, on_tab, key);
     // As in tools/measure.ps1.
-    for x in [40, 118, 186, 253, 332, 411, 481, 950] {
+    for x in [40, 118, 186, 253, 332, 411, 481, 557, 950] {
         drag(&screen.window, &[(x as f32, 24.0)]);
     }
-    assert_eq!(*tabs.borrow(), [4, 0, 1, 5, 2, 3, 6, 7]);
+    assert_eq!(*tabs.borrow(), [4, 0, 1, 5, 2, 3, 8, 6, 7]);
 }
 
 #[test]
@@ -1572,4 +1573,218 @@ fn home_says_when_all_goals_of_the_quarter_are_reached() {
     goals::set_done(&app.db, goal, Some(crate::app::today())).unwrap();
     app.refresh_main();
     assert_eq!(words(), "All goals for this quarter are reached.");
+}
+
+/// The Monday this many weeks ago.
+fn monday(weeks_ago: u64) -> Day {
+    day::week_start(crate::app::today()) - chrono::Days::new(7 * weeks_ago)
+}
+
+/// The Review page of someone who began two weeks ago.
+fn review_page(name: &str, fill: impl Fn(&Db)) -> (Rc<App>, Screen) {
+    app_screen(name, main_window::REVIEW, |db| {
+        db.conn.execute("INSERT INTO day(day, kept, planned) VALUES(?1, 1, 1)", [monday(2)]).unwrap();
+        fill(db);
+    })
+}
+
+/// A place in "What worked?".
+const WORKED: (f32, f32) = (700.0, 195.0);
+
+#[test]
+fn a_note_is_saved_to_the_week_it_was_typed_in() {
+    let (app, screen) = review_page("review-notes", |_| ());
+    let act = Act::get(&screen.main);
+    let turn = |by| {
+        act.invoke_turn_review(by);
+        screen.draw();
+        drag(&screen.window, &[WORKED]);
+    };
+    drag(&screen.window, &[WORKED]);
+    type_text(&screen, "Mornings");
+    screen.press(Key::Tab);
+    type_text(&screen, "Sleep");
+    turn(-1);
+    assert_eq!(Data::get(&screen.main).get_review_title(), "Last week");
+    // Undo of the other week must not reach this one.
+    screen.window.dispatch_event(WindowEvent::KeyPressed { text: Key::Control.into() });
+    (0..3).for_each(|_| screen.press("z"));
+    screen.window.dispatch_event(WindowEvent::KeyReleased { text: Key::Control.into() });
+    type_text(&screen, "Lists");
+    turn(1);
+    screen.press(Key::End);
+    type_text(&screen, "!");
+    let notes = |weeks| review::notes(&app.db, monday(weeks)).unwrap();
+    assert_eq!(notes(0), ("Mornings!".into(), "Sleep".into()));
+    assert_eq!(notes(1), ("Lists".into(), "".into()));
+}
+
+#[test]
+fn a_new_week_does_not_take_the_page_away_while_writing() {
+    let (app, screen) = review_page("review-new-week", |_| ());
+    let data = Data::get(&screen.main);
+    let shown = || data.get_review_week().to_string();
+    drag(&screen.window, &[WORKED]);
+    type_text(&screen, "Morn");
+    // The clock said last week until now.
+    app.day.set(monday(0) - chrono::Days::new(1));
+    app.refresh_main();
+    assert_eq!(shown(), monday(1).to_string());
+    drag(&screen.window, &[WORKED]);
+    type_text(&screen, "Li");
+    app.check_day();
+    screen.draw();
+    assert_eq!((shown(), data.get_review_title().as_str()), (monday(1).to_string(), "Last week"));
+    type_text(&screen, "sts");
+    assert_eq!(review::notes(&app.db, monday(1)).unwrap().0, "Lists", "the keyboard stays in the text");
+    Act::get(&screen.main).invoke_tab(main_window::REVIEW);
+    assert_eq!((shown(), data.get_review_worked().as_str()), (monday(0).to_string(), "Morn"));
+    app.day.set(monday(0) - chrono::Days::new(1));
+    app.refresh_main();
+    Act::get(&screen.main).invoke_tab(main_window::REVIEW);
+    assert_eq!(shown(), monday(0).to_string(), "also when the click is what finds the new week");
+}
+
+#[test]
+fn a_refresh_leaves_the_typed_text_alone() {
+    let (app, screen) = review_page("review-refresh", |_| ());
+    drag(&screen.window, &[WORKED]);
+    screen.press(" ");
+    app.refresh();
+    screen.draw();
+    type_text(&screen, "x");
+    assert_eq!(review::notes(&app.db, monday(0)).unwrap().0, " x");
+}
+
+#[test]
+fn add_task_fills_in_the_goal() {
+    let (app, screen) = review_page("review-step", |db| ["Sail", "Run a half marathon"].into_iter().for_each(|t| _ = new_goal(db, t)));
+    let data = Data::get(&screen.main);
+    assert_eq!(data.get_review_still().iter().map(|g| g.id).collect::<Vec<_>>(), [1, 2]);
+    Act::get(&screen.main).invoke_add_step(2);
+    let form = Form::get(&screen.main);
+    assert_eq!((form.get_kind(), form.get_id()), (FormKind::Task, 0));
+    assert_eq!(form.get_goals().row_data(form.get_goal() as usize).unwrap(), "Run a half marathon");
+    form.set_name("Buy running shoes".into());
+    form.invoke_save();
+    let task = tasks::get(&app.db, 1).unwrap().unwrap();
+    assert_eq!(task.goal_id, Some(2));
+    app.finish_task(1, true);
+    assert_eq!(data.get_review_still().iter().map(|g| g.id).collect::<Vec<_>>(), [1]);
+    let moved = data.get_review_progress().row_data(0).unwrap();
+    assert_eq!((moved.id, moved.words.as_str()), (2, "1 task"));
+}
+
+#[test]
+fn the_arrows_stop_at_the_first_week_and_at_this_one() {
+    let (_app, screen) = review_page("review-arrows", |_| ());
+    let data = Data::get(&screen.main);
+    let state = || (data.get_review_week().to_string(), data.get_review_earlier(), data.get_review_now());
+    assert_eq!(state(), (monday(0).to_string(), true, true));
+    // The arrows are at the right end of the first line.
+    let (back, next) = ((936.0, 76.0), (967.0, 76.0));
+    for (arrow, weeks, earlier, now) in [(next, 0, true, true), (back, 1, true, false), (back, 2, false, false), (back, 2, false, false), (next, 1, true, false)] {
+        drag(&screen.window, &[arrow]);
+        screen.draw();
+        assert_eq!(state(), (monday(weeks).to_string(), earlier, now));
+    }
+}
+
+#[test]
+fn tab_leaves_the_notes_of_the_review() {
+    let (app, screen) = review_page("review-tab", |_| ());
+    let added = Rc::new(Cell::new(None));
+    let seen = added.clone();
+    Act::get(&screen.main).on_add(move |kind, _| seen.set(Some(kind)));
+    drag(&screen.window, &[WORKED]);
+    screen.press("a");
+    screen.press(Key::Return);
+    screen.press("b");
+    screen.press(Key::Tab);
+    screen.press("c");
+    screen.press(Key::Tab);
+    screen.press(Key::Return);
+    assert_eq!(review::notes(&app.db, monday(0)).unwrap(), ("a\nb".into(), "c".into()));
+    assert_eq!(added.get(), Some(FormKind::WeekGoal));
+}
+
+#[test]
+fn review_fits_the_smallest_window() {
+    let long = "Write the very long report about everything that happened ".repeat(4);
+    let (app, screen) = review_page("review-small", |db| {
+        (0..10).for_each(|_| _ = new_goal(db, &long));
+        (0..10).for_each(|_| _ = goals::add_week(db, &long).unwrap());
+        // Three goals moved.
+        (1..=3).for_each(|goal| tasks::set_done(db, new_task(db, &long, Some(goal), false), Some(crate::app::today())).unwrap());
+        review::set_notes(db, monday(0), &long, &long).unwrap();
+    });
+    screen.window.set_size(PhysicalSize::new(900, 600));
+    screen.draw();
+    let at = |x: usize, y: usize| screen.pixels.borrow()[y * WIDTH + x];
+    let (paper, ground) = (Rgb8Pixel::new(255, 255, 255), Rgb8Pixel::new(0xe9, 0xef, 0xef));
+    for x in [30, 870] {
+        assert_eq!((at(x, 575), at(x, 584)), (paper, ground), "both sides end inside the window");
+    }
+    let seen = Rc::new(RefCell::new(BTreeSet::new()));
+    let found = seen.clone();
+    let act = Act::get(&screen.main);
+    act.on_edit(move |kind, id| _ = found.borrow_mut().insert((kind as i32, id)));
+    let steps = Rc::new(RefCell::new(BTreeSet::new()));
+    let found = steps.clone();
+    act.on_add_step(move |goal| _ = found.borrow_mut().insert(goal));
+    act.on_add(|_, _| ());
+    act.on_tab(|_| ());
+    act.on_turn_review(|_| ());
+    act.on_finish_week_goal(|_, _| ());
+    for _ in 0..70 {
+        screen.press(Key::Tab);
+        screen.press(Key::Return);
+    }
+    assert_eq!(seen.borrow().len(), 20, "10 goals and 10 weekly goals");
+    assert_eq!(*steps.borrow(), BTreeSet::from_iter(4..=10));
+    assert!(review::notes(&app.db, monday(0)).unwrap().0.contains('\n'), "the keyboard went through the notes");
+}
+
+#[test]
+fn past_weeks_show_what_was_reached_without_a_checkbox() {
+    let (_app, screen) = review_page("review-past", |db| {
+        for (title, day) in [("Run twice", Some(monday(1))), ("Call the library", None)] {
+            let id = goals::add_week(db, title).unwrap();
+            goals::set_week_done(db, id, day).unwrap();
+        }
+        new_goal(db, "Sail");
+    });
+    let data = Data::get(&screen.main);
+    let titles = || data.get_week_goals().iter().map(|g| g.title.to_string()).collect::<Vec<_>>();
+    let ticked: Seen<i32> = Seen::default();
+    let seen = ticked.clone();
+    Act::get(&screen.main).on_finish_week_goal(move |id, _| seen.borrow_mut().push(id));
+    let click_list = || {
+        screen.draw();
+        (400..660).step_by(6).for_each(|y| drag(&screen.window, &[(591.0, y as f32)]));
+    };
+    assert_eq!(titles(), ["Call the library"]);
+    click_list();
+    assert!(!ticked.take().is_empty(), "the checkbox of this week is there");
+    Act::get(&screen.main).invoke_turn_review(-1);
+    assert_eq!(titles(), ["Run twice"]);
+    click_list();
+    assert!(ticked.take().is_empty());
+    assert_eq!(data.get_review_still().row_count(), 0);
+    assert_eq!(data.get_review_empty(), "No progress on goals in this week.");
+}
+
+#[test]
+fn review_without_goals_leads_to_them() {
+    let (app, screen) = review_page("review-empty", |_| ());
+    let data = Data::get(&screen.main);
+    assert_eq!(data.get_review_empty(), "No goals yet.");
+    let goal = new_goal(&app.db, "Sail");
+    app.refresh_main();
+    assert_eq!(data.get_review_empty(), "");
+    goals::set_done(&app.db, goal, Some(monday(2))).unwrap();
+    app.refresh_main();
+    assert_eq!(data.get_review_empty(), "No open goals for this quarter.");
+    Act::get(&screen.main).on_tab(|tab| assert_eq!(tab, 3));
+    (180..330).step_by(6).for_each(|y| drag(&screen.window, &[(50.0, y as f32)]));
 }

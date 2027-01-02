@@ -1,7 +1,7 @@
 import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme, Icons } from "theme.slint";
-import { Data, Act, FormKind, GoalRow, QuarterRow } from "data.slint";
-import { Keyboard, Label, Small, Panel, Nothing, Divider, Button, IconButton, LinkButton, CheckBox, NameButton, ProgressLine, HeadMark } from "parts.slint";
+import { Data, Act, CheckRow, FormKind, GoalRow, QuarterRow } from "data.slint";
+import { Keyboard, Label, Small, Panel, Nothing, Divider, Button, IconButton, LinkButton, CheckBox, Icon, Name, NameButton, ProgressLine, HeadMark } from "parts.slint";
 
 // One picture per quarter: a square per day, Monday on top. A click or the arrow keys pick a day.
 component DaySquares inherits Rectangle {
@@ -40,6 +40,24 @@ component Goal inherits HorizontalLayout {
     if root.goal.bar: ProgressLine { width: 80px; value: root.goal.value; }
 }
 
+// A goal of this week, or one that was reached in a week that is over.
+export component WeekGoalLine inherits VerticalLayout {
+    in property <CheckRow> goal;
+    in property <bool> first;
+    in property <bool> past;
+    padding-right: 8px;
+    Rectangle { height: 1px; background: root.first ? transparent : Theme.line; }
+    HorizontalLayout {
+        height: 37px;
+        spacing: 7px;
+        cross-axis-alignment: center;
+        if root.past: Icon { commands: Icons.check; }
+        if root.past: Name { text: root.goal.title; }
+        if !root.past: CheckBox { checked: root.goal.done; label: root.goal.title; clicked => { Act.finish-week-goal(root.goal.id, !root.goal.done); } }
+        if !root.past: NameButton { text: root.goal.title; done: root.goal.done; clicked => { Act.edit(FormKind.week-goal, root.goal.id); } }
+    }
+}
+
 export component Goals inherits HorizontalLayout {
     spacing: 14px;
     VerticalLayout {
@@ -56,17 +74,7 @@ export component Goals inherits HorizontalLayout {
                 property <int> moves: Keyboard.moves;
                 height: min(Data.week-goals.length, 6) * 38px;
                 changed moves => { self.content-y = Keyboard.follow(self.absolute-position, self.width, self.height, self.content-y, self.content-height); }
-                for goal[i] in Data.week-goals: VerticalLayout {
-                    padding-right: 8px;
-                    Rectangle { height: 1px; background: i > 0 ? Theme.line : transparent; }
-                    HorizontalLayout {
-                        height: 37px;
-                        spacing: 7px;
-                        cross-axis-alignment: center;
-                        CheckBox { checked: goal.done; label: goal.title; clicked => { Act.finish-week-goal(goal.id, !goal.done); } }
-                        NameButton { text: goal.title; done: goal.done; clicked => { Act.edit(FormKind.week-goal, goal.id); } }
-                    }
-                }
+                for goal[i] in Data.week-goals: WeekGoalLine { goal: goal; first: i == 0; }
             }
         }
         Panel {

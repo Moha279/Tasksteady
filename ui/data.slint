@@ -48,7 +48,7 @@ export struct NoteRow { id: int, title: string, text: string, at: string }
 export struct CopyRow { day: string, text: string }
 
 export global Data {
-    // 0 Today, 1 Tasks, 2 Routines, 3 Goals, 4 Home, 5 Focus, 6 Notes, 7 Settings. The numbers are stored, so they do not follow the order on screen.
+    // 0 Today, 1 Tasks, 2 Routines, 3 Goals, 4 Home, 5 Focus, 6 Notes, 7 Settings, 8 Review. The numbers are stored, so they do not follow the order on screen.
     in-out property <int> tab: 4;
     in property <string> message;
     // The button in the message, if it has one.
@@ -89,6 +89,21 @@ export global Data {
     in property <string> subject-total;
     in property <bool> earlier-week;
     in property <bool> later-week;
+
+    // The Monday of the week on the Review page.
+    in property <string> review-week;
+    in property <string> review-title;
+    in property <string> review-dates;
+    // It is this week.
+    in property <bool> review-now;
+    in property <bool> review-earlier;
+    in property <[Figure]> review-figures;
+    in property <[TodayGoal]> review-progress;
+    in property <[TodayGoal]> review-still;
+    // Shown when both are empty.
+    in property <string> review-empty;
+    in-out property <string> review-worked;
+    in-out property <string> review-change;
 
     in property <[NoteRow]> notes;
     in property <int> floating-note;
@@ -210,6 +225,12 @@ export global Act {
     callback open-subject(key: int);
     callback focus-subject(key: int);
     callback turn-week(by: int);
+
+    callback turn-review(by: int);
+    // Saves both notes of the week that begins on this Monday.
+    callback review-typed(week: string, worked: string, change: string);
+    // The form for a task that serves this goal.
+    callback add-step(goal: int);
 
     callback add-note();
     // Saves a note. When a line break came into the title, its rest moves to the text,
