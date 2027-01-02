@@ -6,7 +6,7 @@ export global Keyboard {
     in-out property <int> moves;
     in-out property <Point> at;
     in-out property <length> height;
-    // The last click was made with a key.
+    // What was clicked last had the keyboard.
     in-out property <bool> clicked;
     // The new scroll position for a list at `list` with the given size: the focused row and a part of the next one show.
     public pure function follow(list: Point, width: length, height: length, scrolled: length, content: length) -> length {
@@ -38,7 +38,7 @@ export component Press inherits Rectangle {
     accessible-role: button;
     accessible-label: root.label;
     accessible-enabled: root.enabled;
-    accessible-action-default => { root.clicked(); }
+    accessible-action-default => { Keyboard.clicked = focus.has-focus; root.clicked(); }
     border-radius: root.radius;
 
     focus := FocusScope {
@@ -62,7 +62,7 @@ export component Press inherits Rectangle {
         touch := TouchArea {
             enabled: root.enabled;
             mouse-cursor: pointer;
-            clicked => { Tips.over(""); Keyboard.clicked = false; root.clicked(); }
+            clicked => { Tips.over(""); Keyboard.clicked = focus.has-focus; root.clicked(); }
         }
     }
 

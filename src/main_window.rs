@@ -268,6 +268,13 @@ impl App {
                 data.set_today_height(page.height);
                 sync(&main.today_rows, page.rows);
                 sync(&main.today_goals, page.goals);
+                // A line that goes to another row is made anew, because a change of the old one would look like a tick.
+                for (i, line) in page.lines.iter().enumerate() {
+                    if main.today_lines.row_data(i).is_some_and(|old| old.row != line.row) {
+                        main.today_lines.remove(i);
+                        main.today_lines.insert(i, line.clone());
+                    }
+                }
                 sync(&main.today_lines, page.lines);
             }
             1 => {

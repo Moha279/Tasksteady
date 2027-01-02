@@ -20,7 +20,8 @@ component GoalLine inherits VerticalLayout {
         cross-axis-alignment: center;
         Rectangle { width: 11px; height: 11px; border-radius: 5.5px; background: Theme.goal[root.goal.tint]; }
         NameButton { text: root.goal.title; bold: true; clicked => { Act.edit(FormKind.goal, root.goal.id); } }
-        if root.moved: Small { text: root.goal.words; }
+        // Two lines if it needs them, so that the name keeps its room.
+        if root.moved: Small { height: 100%; max-width: 220px; text: root.goal.words; wrap: word-wrap; horizontal-alignment: right; }
         if !root.moved: Button { text: "Add task"; label: "Add task for " + root.goal.title; clicked => { Act.add-step(root.goal.id); } }
     }
 }
@@ -102,7 +103,7 @@ export component Review inherits VerticalLayout {
                 padding-top: 6px;
                 spacing: 6px;
                 Nothing { text: Data.review-empty; }
-                if Data.review-now: HorizontalLayout { alignment: start; Button { text: "Open Goals"; clicked => { Act.tab(3); } } }
+                HorizontalLayout { alignment: start; Button { text: "Open Goals"; clicked => { Act.tab(3); } } }
                 Rectangle { }
             }
             if Data.review-empty == "": ScrollView {

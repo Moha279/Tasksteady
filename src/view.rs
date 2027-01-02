@@ -626,7 +626,7 @@ pub fn figures(db: &Db, all: &[DayScore], week_minutes: u32, today: Day) -> Resu
     let goals = goals::week_goals(db, today)?;
     let reached = goals.iter().filter(|g| g.done_day.is_some()).count();
     Ok(vec![
-        figure(format!("{run} day{}", if run == 1 { "" } else { "s" }), format!("in a row. Best: {best}")),
+        figure(format!("{run} day{} in a row", if run == 1 { "" } else { "s" }), format!("half the plan or more. Best: {best}")),
         figure(time_text(week_minutes), "focus this week".into()),
         figure(time_text(subjects::minutes_between(db, first, today)?), today.format("focus in %B").to_string()),
         if goals.is_empty() {
@@ -1089,14 +1089,14 @@ mod tests {
         let words = |f: Vec<Figure>| f.iter().map(|f| format!("{}|{}", f.value, f.words)).collect::<Vec<_>>();
         assert_eq!(
             words(figures(&db, &[], 0, feb(8)).unwrap()),
-            ["0 days|in a row. Best: 0", "0 min|focus this week", "0 min|focus in February", "0|No goals for this week yet"]
+            ["0 days in a row|half the plan or more. Best: 0", "0 min|focus this week", "0 min|focus in February", "0|No goals for this week yet"]
         );
         let target = Target { source: Source::Free, list_id: None, goal_id: None, title: "s".into() };
         focus::save(&db, &focus::Session { row: None, target, started: 0, ended: 0, seconds: 7500, note: String::new() }, feb(2)).unwrap();
         goals::add_week(&db, "Call home").unwrap();
         assert_eq!(
             words(figures(&db, &day_scores(feb(8), &[(1, 1)]), 65, feb(8)).unwrap()),
-            ["1 day|in a row. Best: 1", "1 h 5 min|focus this week", "2 h 5 min|focus in February", "0 of 1|weekly goals reached"]
+            ["1 day in a row|half the plan or more. Best: 1", "1 h 5 min|focus this week", "2 h 5 min|focus in February", "0 of 1|weekly goals reached"]
         );
     }
 

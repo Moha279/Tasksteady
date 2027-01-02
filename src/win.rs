@@ -327,7 +327,7 @@ pub struct Dark {
     _handle: std::thread::JoinHandle<()>,
 }
 
-/// For the thread of a `Dark`: the user clicked or a screen changed, and the app wants it closed.
+/// For the thread of a `Dark`: a screen changed or, with a 1, the user clicked; and the app wants it closed.
 const SKIP_DARK: u32 = WM_APP;
 const CLOSE_DARK: u32 = WM_APP + 1;
 
@@ -367,6 +367,12 @@ impl Dark {
             let _ = unsafe { UnregisterHotKey(None, 1) };
         });
         Dark { thread: thread.recv().unwrap_or(0), _handle: handle }
+    }
+
+    /// Stands for a black screen in tests, which must never make a real one.
+    #[cfg(test)]
+    pub fn none() -> Dark {
+        Dark { thread: 0, _handle: std::thread::spawn(|| ()) }
     }
 }
 
@@ -428,12 +434,15 @@ unsafe fn stay_dark(windows: &[HWND]) -> Option<bool> {
         on_top(SWP_SHOWWINDOW);
         let start = Instant::now();
         let timer = SetTimer(None, 0, 1000, None);
+        // Runs after a click.
+        let mut leaving = 0;
         let mut msg = MSG::default();
         let result = loop {
             if GetMessageW(&mut msg, None, 0, 0).0 <= 0 {
                 break Some(false);
             }
             match msg.message {
+                WM_TIMER if leaving != 0 && msg.wParam.0 == leaving => break Some(false),
                 WM_TIMER if msg.hwnd.is_invalid() => {
                     // By the clock, because Windows may leave a timer message out. It may also come a little early.
                     let passed = (start.elapsed() + Duration::from_millis(50)).as_secs() as usize;
@@ -444,6 +453,13 @@ unsafe fn stay_dark(windows: &[HWND]) -> Option<bool> {
                     // A message from Windows may have come above.
                     on_top(SET_WINDOW_POS_FLAGS(0));
                 }
+                // The second half of a double-click must not reach the app below, so the black waits for it.
+                SKIP_DARK if msg.wParam.0 == 1 && leaving == 0 => {
+                    leaving = SetTimer(None, 0, GetDoubleClickTime(), None);
+                    if leaving == 0 {
+                        break Some(false);
+                    }
+                }
                 WM_HOTKEY | SKIP_DARK => break Some(false),
                 CLOSE_DARK => break None,
                 _ => {
@@ -452,6 +468,9 @@ unsafe fn stay_dark(windows: &[HWND]) -> Option<bool> {
             }
         };
         let _ = KillTimer(None, timer);
+        if leaving != 0 {
+            let _ = KillTimer(None, leaving);
+        }
         result
     }
 }
@@ -478,7 +497,8 @@ unsafe extern "system" fn dark_window(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -
         match msg {
             // Not when the button goes down: then its way up would arrive in the app below.
             WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_DISPLAYCHANGE => {
-                let _ = PostThreadMessageW(GetCurrentThreadId(), SKIP_DARK, WPARAM(0), LPARAM(0));
+                let clicked = (msg != WM_DISPLAYCHANGE) as usize;
+                let _ = PostThreadMessageW(GetCurrentThreadId(), SKIP_DARK, WPARAM(clicked), LPARAM(0));
                 LRESULT(0)
             }
             WM_SETCURSOR => {
@@ -722,7 +742,7 @@ pub fn tell(text: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Dark, DarkText, Hotkey, Keys, Rect, WS_CAPTION, WS_POPUP, fills_screen, foreground, presence, quit_event_name, wait_for_end};
+    use super::*;
     use std::path::Path;
     use std::time::Duration;
 
@@ -783,6 +803,31 @@ mod tests {
     fn presence_answers_on_this_computer() {
         // A server without a screen may count as locked; only the time has to make sense.
         assert!(presence().idle < Duration::from_secs(60 * 86_400));
+    }
+
+    /// How long the black stays after these messages. It has no windows here.
+    fn leaves_after(messages: &[(u32, usize)]) -> Duration {
+        let (tell, thread) = std::sync::mpsc::channel();
+        let dark = std::thread::spawn(move || unsafe {
+            let _ = PeekMessageW(&mut MSG::default(), None, 0, 0, PM_NOREMOVE);
+            tell.send(GetCurrentThreadId()).unwrap();
+            stay_dark(&[])
+        });
+        let (thread, start) = (thread.recv().unwrap(), std::time::Instant::now());
+        for (message, clicked) in messages {
+            unsafe { PostThreadMessageW(thread, *message, WPARAM(*clicked), LPARAM(0)) }.unwrap();
+        }
+        assert_eq!(dark.join().unwrap(), Some(false));
+        start.elapsed()
+    }
+
+    #[test]
+    fn the_black_also_takes_the_second_click_of_a_double_click() {
+        let double = Duration::from_millis(unsafe { GetDoubleClickTime() } as u64);
+        assert!(leaves_after(&[(SKIP_DARK, 1)]) > double * 3 / 4, "it waits for the second click");
+        assert!(leaves_after(&[(SKIP_DARK, 1), (SKIP_DARK, 1)]) < double / 2, "which ends it at once");
+        assert!(leaves_after(&[(SKIP_DARK, 0)]) < double / 2, "a changed screen does too");
+        assert!(leaves_after(&[(WM_HOTKEY, 0)]) < double / 2, "and Esc");
     }
 
     /// Turns every screen black. Run by hand: cargo test --bins show_the_dark_screen -- --ignored --nocapture

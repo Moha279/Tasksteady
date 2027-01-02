@@ -29,8 +29,8 @@ export enum TodayKind { section, task, choose, option, chooser-end, more, part, 
 export struct TodayRow { kind: TodayKind, y: length, text: string, note: string, late: bool, goal: string, task: TaskRow, routine: RoutineRow }
 // `tint` is a place in Theme.goal.
 export struct TodayGoal { id: int, y: length, title: string, words: string, bar: bool, value: float, tint: int }
-// From the middle of a row to the dot of its goal.
-export struct TodayLine { from: length, to: length, tint: int, done: bool }
+// From the middle of a row to the dot of its goal. `row` is the task, or the routine as a negative number.
+export struct TodayLine { row: int, from: length, to: length, tint: int, done: bool }
 
 // `hours` is the time as text: 2:05.
 export struct Bar { label: string, minutes: int, hours: string, part: float, now: bool }

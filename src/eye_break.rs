@@ -42,6 +42,7 @@ impl App {
 
     /// Starts the 20 minutes anew, or stops them while nobody wants a break.
     pub fn count_eyes(self: &Rc<Self>) {
+        self.eyes.rules.borrow_mut().start_anew();
         if self.eyes_on() && self.timer.borrow().phase() != Phase::Break {
             self.look_in(eyes::WAIT);
         } else {
@@ -78,10 +79,11 @@ impl App {
         let Some(window) = self.check(self.open_warning()) else { return self.count_eyes() };
         let sentence = self.eyes.rules.borrow_mut().sentence(sentence);
         self.eyes.open.replace(Open::Warning { window, sentence });
-        let weak = Rc::downgrade(self);
+        let (weak, last) = (Rc::downgrade(self), Cell::new(Instant::now()));
         self.eyes.timer.start(TimerMode::Repeated, Duration::from_secs(1), move || {
             if let Some(app) = weak.upgrade() {
-                app.warning_counts();
+                let slept = last.replace(Instant::now()).elapsed() > Duration::from_secs(eyes::WARNING.into());
+                app.warning_counts(slept || win::presence().locked);
             }
         });
     }
@@ -101,7 +103,11 @@ impl App {
         Ok(window)
     }
 
-    fn warning_counts(self: &Rc<Self>) {
+    /// `gone`: the computer slept or is locked.
+    fn warning_counts(self: &Rc<Self>, gone: bool) {
+        if gone {
+            return self.close_eye_break();
+        }
         let left = match &*self.eyes.open.borrow() {
             Open::Warning { window, .. } => {
                 window.set_left(window.get_left() - 1);
@@ -229,7 +235,7 @@ mod tests {
         app.set_eye_breaks(true);
         app.eyes_due(here());
         assert_eq!((state(&app), warning(&app).get_left()), ("warning", 5));
-        app.warning_counts();
+        app.warning_counts(false);
         assert_eq!((state(&app), warning(&app).get_left()), ("warning", 4));
         skip(&app);
         assert_eq!((state(&app), waits(&app)), ("nothing", Some(eyes::WAIT)));
@@ -326,5 +332,32 @@ mod tests {
         app.show_eye_break("Mine");
         app.dark_ended(0, true);
         assert_eq!(state(&app), "warning");
+        // The second black, when the first one reports its end late.
+        app.eyes.open.replace(Open::Dark(win::Dark::none()));
+        app.eyes.round.set(2);
+        app.dark_ended(1, false);
+        assert_eq!(state(&app), "dark");
+        app.dark_ended(2, false);
+        assert_eq!((state(&app), waits(&app)), ("nothing", Some(eyes::WAIT)));
+    }
+
+    #[test]
+    fn a_new_count_forgets_that_nobody_was_there() {
+        let app = headless_app("eyes-away");
+        app.set_eye_breaks(true);
+        app.eyes_due(Seen { locked: true, ..here() });
+        app.take_break();
+        app.stop_focus();
+        app.eyes_due(here());
+        assert_eq!(state(&app), "warning");
+    }
+
+    #[test]
+    fn sleep_or_a_lock_during_the_warning_ends_it() {
+        let app = headless_app("eyes-sleep");
+        app.set_eye_breaks(true);
+        app.eyes_due(here());
+        app.warning_counts(true);
+        assert_eq!((state(&app), waits(&app)), ("nothing", Some(eyes::WAIT)));
     }
 }
