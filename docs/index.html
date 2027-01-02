@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tasksteady</title>
-<meta name="description" content="Tasks, routines, goals, reading, notes and a focus timer for Windows 11. 3.9 MB of memory and 0% CPU while it waits. Free, offline, no account.">
+<meta name="description" content="Tasks, routines, goals, reading, notes and a focus timer for Windows 11. 4 MB of memory and 0% CPU while it waits. Free, works offline, no account.">
 <meta property="og:title" content="Tasksteady: your whole day in one app">
 <meta property="og:description" content="Tasks, routines, goals, reading, notes and a focus timer for Windows 11. So light, you forget it is running.">
 <meta property="og:type" content="website">
@@ -37,7 +37,7 @@ if (!matchMedia('(prefers-reduced-motion: reduce), (max-height: 500px)').matches
     <span class="sr">Open today's plan, </span><span class="num" id="dock-text">04:00</span>
   </button>
   <div class="list dock-card" id="dock-card" hidden>
-    <div class="winhead"><b>Today, <span class="num" data-n>0</span> of 6</b><button type="button" class="put" id="dock-close" aria-label="Put the list away"><svg><use href="#i-edge"/></svg></button></div>
+    <div class="winhead"><b>Today, <span class="num" data-n>0</span> of 6</b><button type="button" class="put" id="dock-close" aria-label="Minimize the list"><svg><use href="#i-edge"/></svg></button></div>
           <label class="tick q1"><input type="checkbox" data-k="lab"><span>Hand in the lab report</span></label>
           <label class="tick q2"><input type="checkbox" data-k="weeks"><span>Plan the training weeks</span></label>
           <label class="tick"><input type="checkbox" data-k="exercise"><span>Exercise</span></label>
@@ -125,14 +125,14 @@ if (!matchMedia('(prefers-reduced-motion: reduce), (max-height: 500px)').matches
     </div>
     <div class="props">
       <div class="prop p-list"><div class="list win" role="group" aria-label="Floating list">
-        <div class="winhead grip"><b>Today</b><button type="button" class="put" aria-label="Put the list away"><svg><use href="#i-edge"/></svg></button></div>
+        <div class="winhead grip"><b>Today</b><button type="button" class="put" aria-label="Minimize the list"><svg><use href="#i-edge"/></svg></button></div>
         <label class="tick q3"><input type="checkbox"><span>Return the library books</span></label>
         <label class="tick"><input type="checkbox" data-k="exercise"><span>Exercise</span></label>
         <div class="with"><label class="tick"><input type="checkbox" data-k="study"><span>Study</span><em class="num"><span data-study>35</span> / 60 min</em></label><button type="button" class="go" data-run aria-label="Start the timer for Study"><svg><use href="#i-play"/></svg></button></div>
         <label class="tick"><input type="checkbox" data-k="read"><span>Read Walden</span><em class="num"><span data-read>0</span> / 5 pages</em></label>
       </div></div>
       <div class="prop p-timer"><div class="timer win" role="group" aria-label="Floating timer">
-        <div class="timer-top grip"><b class="num" data-time>25:00</b><button type="button" data-run aria-label="Start"><svg><use href="#i-play"/></svg></button><button type="button" class="put" aria-label="Put the timer away"><svg><use href="#i-edge"/></svg></button></div>
+        <div class="timer-top grip"><b class="num" data-time>25:00</b><button type="button" data-run aria-label="Start"><svg><use href="#i-play"/></svg></button><button type="button" class="put" aria-label="Minimize the timer"><svg><use href="#i-edge"/></svg></button></div>
         <p>Summarise chapter 3</p>
         <div class="track"><i data-left></i></div>
       </div></div>
@@ -142,7 +142,7 @@ if (!matchMedia('(prefers-reduced-motion: reduce), (max-height: 500px)').matches
   <section class="ch" id="noon" data-ch="noon">
     <div class="cap">
       <h2>Noon. Everything makes room.</h2>
-      <p>Timer, list and note float above your other apps. Put them away as thin lines at the top edge. The timer's line still shows the time passing. Click a line to bring it back.</p>
+      <p>Timer, list and note float above your other apps. Minimize them to thin lines at the top edge. The timer's line still shows the time passing. Click a line to bring it back.</p>
     </div>
     <div class="props">
       <div class="prop p-doc"><div class="doc">
@@ -160,7 +160,7 @@ if (!matchMedia('(prefers-reduced-motion: reduce), (max-height: 500px)').matches
         <button type="button" class="line l-note" data-for="note" aria-label="Bring the note back" disabled><i></i><span>Note</span></button>
       </div>
       <div class="prop p-note"><div class="note win" role="group" aria-label="Floating note">
-        <div class="winhead grip"><small>Note</small><button type="button" class="put" aria-label="Put the note away"><svg><use href="#i-edge"/></svg></button></div>
+        <div class="winhead grip"><small>Note</small><button type="button" class="put" aria-label="Minimize the note"><svg><use href="#i-edge"/></svg></button></div>
         <b>Lab moved to room B 14</b>
         <p>Thursday at 10. Bring the safety glasses and the printed sheet.</p>
       </div></div>
@@ -246,7 +246,7 @@ if (!matchMedia('(prefers-reduced-motion: reduce), (max-height: 500px)').matches
 
   <section class="ch dark" id="digits" data-ch="digits">
     <div class="cap">
-      <h2><span class="num big">3.9 MB</span> of memory while the timer waits</h2>
+      <h2><span class="num big">4.0 MB</span> of memory while the timer waits</h2>
       <p>And 0% CPU when nothing happens.</p>
     </div>
   </section>
@@ -254,7 +254,7 @@ if (!matchMedia('(prefers-reduced-motion: reduce), (max-height: 500px)').matches
   <section class="ch dark" id="squares" data-ch="squares">
     <div class="cap">
       <h2>One square is Tasksteady</h2>
-      <p>If your PC has 8 GB of memory, each square is 3.9 MB. There are 2,100 of them.</p>
+      <p>If your PC has 8 GB of memory, each square is 4 MB. There are about 2,000 of them.</p>
     </div>
   </section>
 </div>
@@ -265,29 +265,31 @@ if (!matchMedia('(prefers-reduced-motion: reduce), (max-height: 500px)').matches
       <caption>Measured on the release build</caption>
       <thead><tr><th scope="col">What is open</th><th scope="col">Memory</th><th scope="col">CPU, one core</th></tr></thead>
       <tbody>
-        <tr><th scope="row">Timer window, idle</th><td>3.9 MB</td><td>0%</td></tr>
-        <tr><th scope="row">Timer running, list and note floating</th><td>7.7 MB</td><td>0.12%</td></tr>
-        <tr><th scope="row">All three put away as lines</th><td>7.8 MB</td><td>0.12%</td></tr>
-        <tr><th scope="row">Main window open, any page</th><td>9.5 to 11.6 MB</td><td>up to 0.3%</td></tr>
+        <tr><th scope="row">Timer window, idle</th><td>4.0 MB</td><td>0%</td></tr>
+        <tr><th scope="row">Timer running, list and note floating</th><td>8.4 MB</td><td>0.09%</td></tr>
+        <tr><th scope="row">All three minimized to lines</th><td>8.4 MB</td><td>0.06%</td></tr>
+        <tr><th scope="row">Main window open, any page</th><td>9.7 to 12.0 MB</td><td>up to 0.3%</td></tr>
+        <tr><th scope="row">Eye break, screens black</th><td>8.4 to 10.7 MB</td><td>up to 1%</td></tr>
       </tbody>
     </table>
-    <p class="fine">CPU use has short peaks now and then. The main window stays under 12 MB with 500 tasks and a year of history. The repository has a script, <code>tools\measure.ps1</code>, so you can measure it yourself.</p>
+    <p class="fine">CPU use has short peaks now and then. Measured with 500 tasks and a year of history. The repository has a script, <code>tools\measure.ps1</code>, so you can measure it yourself.</p>
   </div>
 </section>
 
 <section class="screens" id="screens">
   <div class="wrap">
-    <h2>Seven pages, all one click away</h2>
+    <h2>Eight pages, all one click away</h2>
     <div class="tabs" id="tabs" aria-label="Pages of the app"></div>
   </div>
     <div class="panels" id="panels">
       <figure id="p-home" data-tab="Home"><figcaption>How steady you are by week or by month, and what is left for today.</figcaption><img src="images/home.png" width="1250" height="912" loading="lazy" alt="Home page with the week chart, today's list and focus hours"></figure>
       <figure id="p-today" data-tab="Today"><figcaption>Routines on the left. On the right, tasks sorted by urgent, important, both or neither.</figcaption><img src="images/today.png" width="1250" height="912" loading="lazy" alt="Today page with routines and the priority matrix"></figure>
       <figure id="p-tasks" data-tab="Tasks"><figcaption>An inbox, the next seven days and your own lists. Pin one on the screen.</figcaption><img src="images/tasks.png" width="1250" height="912" loading="lazy" alt="Tasks page with the inbox and lists"></figure>
-      <figure id="p-focus" data-tab="Focus"><figcaption>A Pomodoro timer and a stopwatch. Pick a subject, a routine or a task, or just press Start.</figcaption><img src="images/focus.png" width="1250" height="912" loading="lazy" alt="Focus page with the timer and hours per day"></figure>
-      <figure id="p-routines" data-tab="Routines"><figcaption>A simple tick, a number of minutes or pages of a book. The table shows what you kept.</figcaption><img src="images/routines.png" width="1250" height="912" loading="lazy" alt="Routines page with books and the week table"></figure>
+      <figure id="p-focus" data-tab="Focus"><figcaption>A Pomodoro timer, a stopwatch and eye breaks: every 20 minutes, 20 seconds to look away.</figcaption><img src="images/focus.png" width="1250" height="912" loading="lazy" alt="Focus page with the timer and hours per day"></figure>
+      <figure id="p-routines" data-tab="Routines"><figcaption>A simple tick, a number of minutes or pages of a book. The table shows what you did.</figcaption><img src="images/routines.png" width="1250" height="912" loading="lazy" alt="Routines page with books and the week table"></figure>
       <figure id="p-goals" data-tab="Goals"><figcaption>For this week, this quarter or the whole year. A goal can follow its tasks or a book.</figcaption><img src="images/goals.png" width="1250" height="912" loading="lazy" alt="Goals page with goals for the week, the quarter and the year"></figure>
       <figure id="p-notes" data-tab="Notes"><figcaption>Hold something for a moment. Copy it, then delete it.</figcaption><img src="images/notes.png" width="1250" height="912" loading="lazy" alt="Notes page with yellow notes"></figure>
+      <figure id="p-settings" data-tab="Settings"><figcaption>Your backups, the quick add shortcut, sound and updates.</figcaption><img src="images/settings.png" width="1250" height="912" loading="lazy" alt="Settings page with the data folder, backups and restore"></figure>
     </div>
 </section>
 
@@ -295,14 +297,14 @@ if (!matchMedia('(prefers-reduced-motion: reduce), (max-height: 500px)').matches
   <div class="wrap data-grid">
     <div>
       <h2>Your data stays with you</h2>
-      <p>Everything is in one file on your computer. The app has no server and sends nothing.</p>
-      <p>Each day it makes a copy and keeps the newest seven. Skip a few days and see.</p>
+      <p>Everything is in one file on your computer. The app has no server and never uploads your data. If you allow it, it asks GitHub once a day for the newest version number.</p>
+      <p>Each day it makes a backup and keeps the newest seven. Skip a few days and see.</p>
       <button class="btn dark" id="next-day" type="button">Skip to tomorrow</button>
       <p class="sr" id="day-say" aria-live="polite"></p>
     </div>
     <div class="files">
       <div class="file main"><b>tasksteady.db</b><span>%APPDATA%\Tasksteady</span></div>
-      <ol class="copies" id="copies" aria-label="Daily copies, newest first">
+      <ol class="copies" id="copies" aria-label="Daily backups, newest first">
         <li>tasksteady-2027-01-11.db</li><li>tasksteady-2027-01-10.db</li><li>tasksteady-2027-01-09.db</li><li>tasksteady-2027-01-08.db</li><li>tasksteady-2027-01-07.db</li><li>tasksteady-2027-01-06.db</li><li>tasksteady-2027-01-05.db</li>
       </ol>
     </div>
@@ -323,9 +325,9 @@ if (!matchMedia('(prefers-reduced-motion: reduce), (max-height: 500px)').matches
     <div class="faq">
       <details><summary>What do I need?</summary><p>Windows 11 on a normal 64-bit PC. There is no version for phones or other systems. The app is in English.</p></details>
       <details><summary>What does it cost?</summary><p>Nothing. There is no paid version and there are no ads. The code is open under GPL-3.0.</p></details>
-      <details><summary>How do I update it?</summary><p>Download and install it again, even while Tasksteady is open. Your data stays.</p></details>
+      <details><summary>How do I update it?</summary><p>Download and install it again, even while Tasksteady is open. Your data stays. Tasksteady can tell you about a new version, if you allow it under Settings, Updates.</p></details>
       <details><summary>How do I remove it?</summary><p>Open Windows Settings, then Apps, and uninstall Tasksteady. Your tasks and notes are kept until you delete the folder <code>%APPDATA%\Tasksteady</code>.</p></details>
-      <details><summary>How do I go back to a daily copy?</summary><p>Quit Tasksteady from the tray menu. Move <code>tasksteady.db</code>, <code>tasksteady.db-wal</code> and <code>tasksteady.db-shm</code> to another folder. Then copy the file you want from <code>backups</code> and name it <code>tasksteady.db</code>.</p></details>
+      <details><summary>How do I restore a backup?</summary><p>Open Settings, then Data, and click Choose a day. Your current data is kept in its own file.</p></details>
       <details><summary>Can I build it myself?</summary><p>Yes. The <a href="https://github.com/Moha279/Tasksteady#install">install guide</a> has the commands, and a text you can give to an AI agent that builds it for you.</p></details>
     </div>
   </div>

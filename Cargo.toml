@@ -1,6 +1,6 @@
 [package]
 name = "tasksteady"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2024"
 description = "A small Windows app for tasks, routines, reading, goals, focus and notes"
 license = "GPL-3.0-only"

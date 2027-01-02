@@ -2,7 +2,7 @@
 
 **Your whole day in one app. So light, you forget it is running.**
 
-Tasks, routines, goals, reading, notes and a focus timer for Windows 11. While it waits for you, it takes **3.9 MB of memory and 0% CPU**. No account, no cloud, no ads.
+Tasks, routines, goals, reading, notes and a focus timer for Windows 11. While it waits for you, it takes **4 MB of memory and 0% CPU**. No account, no cloud, no ads.
 
 [![Download for Windows](docs/images/download.svg)](https://github.com/Moha279/Tasksteady/releases/latest/download/Tasksteady-Setup.exe)
 
@@ -17,30 +17,32 @@ Many apps have a list, a habit tracker or a timer. In Tasksteady they work toget
 - **One line shows how steady you are.** Tasks and routines count together, as the share of your plan you did each day. From 80% on, it was a good day. You see the week or the month at a glance, not just a number of ticks.
 - **Your focus time ticks off your routines.** Plan "Study, 60 minutes", start the timer, and the routine fills up by itself. At 60 minutes it is done.
 - **Books are part of your day.** Type in the pages you read once. The book moves to page 268 of 352, today's reading routine fills up, and your goal "Finish Walden" moves with it.
-- **Windows that get out of the way.** Put the timer, the list or the note away as a thin line at the top edge of your screen. The timer's line still shows the time passing. One click brings each back.
+- **Windows that get out of the way.** Minimize the timer, the list or the note to a thin line at the top edge of your screen. The timer's line still shows the time passing. One click brings each back.
 - **Timer, list and note float where you work.** Each one stays on top of your other apps, with its own transparency.
+- **Your eyes get a break too.** Switch on eye breaks, and every 20 minutes your screens turn black for 20 seconds, so you look into the distance.
 
 ## Light enough to leave open all day
 
 Your to-do list should not slow down your computer. Tasksteady works when you need it and rests when you don't.
 
-- **3.9 MB of memory** while the timer waits on your screen.
+- **4 MB of memory** while the timer waits on your screen.
 - **0% CPU** when nothing happens.
-- **Under 12 MB** with the main window open, even with 500 tasks and a year of history.
+- **About 12 MB at most** with the main window open, even with 500 tasks and a year of history.
 - **About 7 MB to download**, and installed in a few seconds.
 - **No browser hidden inside.** It is written in Rust and draws its own windows with [Slint](https://slint.dev).
 
 <details>
 <summary>See the measurements</summary>
 
-Release build with 500 tasks and a year of days, on 26 December 2026. Memory is private memory, the part only Tasksteady uses.
+Release build with 500 tasks and a year of days, on 2 January 2027. Memory is private memory, the part only Tasksteady uses.
 
 | Situation | Memory | CPU, one core |
 |---|---|---|
-| Timer window, idle | 3.9 MB | 0% |
-| Timer running, list and note floating | 7.7 MB | 0.12% |
-| All three put away as lines | 7.8 MB | 0.12% |
-| Main window open, any page | 9.5 to 11.6 MB | up to 0.3% |
+| Timer window, idle | 4.0 MB | 0% |
+| Timer running, list and note floating | 8.4 MB | 0.09% |
+| All three minimized to lines | 8.4 MB | 0.06% |
+| Main window open, any page | 9.7 to 12.0 MB | up to 0.3% |
+| Eye break, screens black | 8.4 to 10.7 MB | up to 1% |
 
 CPU use has short peaks now and then. Measure it yourself with `tools\measure.ps1`.
 
@@ -50,18 +52,25 @@ CPU use has short peaks now and then. Measure it yourself with `tools\measure.ps
 
 - **Home** shows how steady you are: one line with the share of your plan you did each day, by week or by month. Next to it is what is left for today.
 - **Today** has your routines on the left and a priority matrix on the right: urgent, important, both, neither.
-- **Focus** is a Pomodoro timer and a stopwatch. Press Start and go. You can pick a subject, a routine or a task, but you don't have to. Breaks start on a click or by themselves. Each session can take a note, and you can change what it was for.
-- **Routines** can be a simple tick, a number of minutes, or pages of a book. The week table shows what you kept.
+- **Focus** is a Pomodoro timer and a stopwatch. Press Start and go. You can pick a subject, a routine or a task, but you don't have to. Breaks start manually or automatically. Each session can take a note, and you can change what it was for.
+- **Routines** can be a simple tick, a number of minutes, or pages of a book. The week table shows what you did.
 - **Goals** are for this week, this quarter or the whole year. A goal can follow its tasks or a book.
 - **Notes** hold something for a moment. Copy it, then delete it.
+- **Settings** has your backups, the quick add shortcut, sound, updates and starting with Windows.
 
 ### Three things stay on top of your other apps
 
 ![The floating timer, the floating list and a floating note](docs/images/floating.png)
 
-The timer, one list and one note can float above everything else. You can move them and make them see-through. Each of them can be put away as a line at the top of the screen; click the line to get it back.
+The timer, one list and one note can float above everything else. You can move them and make them see-through. Each of them can be minimized to a line at the top of the screen; click the line to get it back.
 
-Press **Ctrl+Shift+Space** in any app to write down a task. End it with `!1` to `!4` to set the priority.
+Press **Ctrl+Shift+Space** in any app to write down a task. End it with `!1` to `!4` to set the priority. You can choose other keys in Settings, or switch the shortcut off.
+
+### Eye breaks
+
+![The black screen of an eye break: "Find the farthest thing you can see", and dots that count the 20 seconds](docs/images/eye-break.png)
+
+Click **Eye breaks** on the Focus page to switch them on. Every 20 minutes a small warning counts down 5 seconds, then every screen turns black for 20 seconds. You can write your own message. **Skip**, Esc or a click ends the break early. No break comes while the app you work in fills its screen, such as a film or a presentation.
 
 <details>
 <summary>More pictures</summary>
@@ -71,6 +80,7 @@ Press **Ctrl+Shift+Space** in any app to write down a task. End it with `!1` to 
 | ![Home](docs/images/home.png) | ![Today](docs/images/today.png) |
 | ![Tasks](docs/images/tasks.png) | ![Focus](docs/images/focus.png) |
 | ![Routines](docs/images/routines.png) | ![Goals](docs/images/goals.png) |
+| ![Notes](docs/images/notes.png) | ![Settings](docs/images/settings.png) |
 
 </details>
 
@@ -85,7 +95,7 @@ You need Windows 11 on a normal 64-bit PC.
 
 **Windows may say "Windows protected your PC".** The installer has no paid signature yet, so Windows does not know it. Before clicking **More info** then **Run anyway**, you can verify the download against the published `Tasksteady-Setup.exe.sha256` checksum on the release page (`Get-FileHash Tasksteady-Setup.exe -Algorithm SHA256`). GitHub builds the installer from the code on this page; you can follow [each build](https://github.com/Moha279/Tasksteady/actions/workflows/release.yml). If you would rather build it yourself, use one of the two ways below.
 
-To update, do the same again, even while Tasksteady is open. Your data stays. To remove it, open Windows Settings, then Apps, and uninstall Tasksteady. Your tasks and notes are kept until you delete the folder `%APPDATA%\Tasksteady`.
+To update, do the same again, even while Tasksteady is open. Your data stays. Tasksteady can tell you when there is a new version, if you allow it under Settings, Updates. To remove it, open Windows Settings, then Apps, and uninstall Tasksteady. Your tasks and notes are kept until you delete the folder `%APPDATA%\Tasksteady`.
 
 <details>
 <summary><b>Let your AI agent install it</b> (click to see the prompt)</summary>
@@ -132,13 +142,11 @@ To update, choose Quit in the tray menu, run `git pull`, then repeat the last tw
 
 ## Your data stays with you
 
-Everything is in one file on your computer: `%APPDATA%\Tasksteady\tasksteady.db`. The app has no server and sends nothing.
+Everything is in one file on your computer: `%APPDATA%\Tasksteady\tasksteady.db`. The app has no server and never uploads your data.
 
-Each day it makes a copy in `%APPDATA%\Tasksteady\backups` and keeps the newest seven. To go back to a copy:
+It goes online for one thing only: to ask GitHub for the newest version number. It does this once a day if you said yes, and when you click **Check now**. Nothing about you or your tasks is sent. As with every website, GitHub sees your IP address.
 
-1. Quit Tasksteady from the tray menu.
-2. Move `tasksteady.db`, `tasksteady.db-wal` and `tasksteady.db-shm` to another folder.
-3. Copy the file you want from `backups` and name it `tasksteady.db`.
+Each day it makes a backup in `%APPDATA%\Tasksteady\backups` and keeps the newest seven. To go back to an earlier day, open **Settings**, then **Data**, and click **Choose a day**. Your current data is kept in its own file.
 
 ## Take part
 
