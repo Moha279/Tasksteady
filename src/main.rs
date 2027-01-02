@@ -9,6 +9,7 @@ mod main_window;
 mod note_page;
 mod pinned;
 mod quickadd;
+mod review_page;
 mod settings_page;
 mod tips;
 mod today;
