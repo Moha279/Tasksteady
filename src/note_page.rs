@@ -1,6 +1,6 @@
 //! Notes, and the one note that floats above other apps.
 
-use crate::app::{App, Gone, local, now_ms, on};
+use crate::app::{App, Gone, local, on};
 use crate::floating::Floater;
 use crate::main_window::{Main, NOTES, sync};
 use crate::{Data, LineKind, NoteWindow, view};
@@ -38,7 +38,7 @@ impl App {
     // ---- what a click or a key does
 
     pub fn add_note(self: &Rc<Self>) {
-        let id = self.check(notes::add(&self.db, now_ms() / 1000));
+        let id = self.check(notes::add(&self.db, chrono::Utc::now().timestamp()));
         self.refresh_main();
         if let (Some(id), Some(main)) = (id, &*self.main.borrow()) {
             Data::get(&main.window).set_fresh_note(id as i32);
@@ -64,13 +64,14 @@ impl App {
     }
 
     fn save_note(self: &Rc<Self>, id: i64, text: &str) {
-        self.check(notes::set_text(&self.db, id, text, now_ms() / 1000));
+        self.check(notes::set_text(&self.db, id, text, chrono::Utc::now().timestamp()));
         self.refresh_notes();
     }
 
     pub fn delete_note(self: &Rc<Self>, id: i64) {
+        let floated = self.check(notes::floating(&self.db)).flatten().is_some_and(|n| n.id == id);
         if let Some(Some(gone)) = self.check(notes::delete(&self.db, id)) {
-            self.offer("Note deleted", Gone::Note(gone), "Undo");
+            self.offer("Note deleted", Gone::Note(gone, floated), "Undo");
         }
         self.show_note();
         self.refresh_main();

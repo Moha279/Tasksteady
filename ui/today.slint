@@ -21,7 +21,6 @@ export component AutoMark inherits Rectangle {
 export component RoutineLine inherits VerticalLayout {
     in property <RoutineRow> entry;
     in property <bool> editable: true;
-    in property <bool> headings: true;
     in property <length> tall: 37px;
     // The name of the goal it serves, for those who hear the page.
     in property <string> goal;
@@ -29,12 +28,7 @@ export component RoutineLine inherits VerticalLayout {
     callback start();
     callback log();
     callback edit();
-    if root.headings && root.entry.heading != "": VerticalLayout {
-        padding-top: 6px;
-        padding-bottom: 2px;
-        GroupHead { text: root.entry.heading; folded: root.entry.folded; inside: root.entry.inside; clicked => { Act.fold(root.entry.heading); } }
-    }
-    if !root.headings || root.entry.heading == "": Divider { }
+    Divider { }
     if root.entry.title != "": HorizontalLayout {
         height: root.tall;
         spacing: 7px;
@@ -182,7 +176,6 @@ component Row inherits Rectangle {
         y: 0;
         entry: root.entry.routine;
         goal: root.entry.goal;
-        headings: false;
         tick(on) => { Act.tick-routine(root.entry.routine.id, on); }
         start => { Act.focus-routine(root.entry.routine.id); }
         log => { Act.add(FormKind.log-pages, root.entry.routine.book); }

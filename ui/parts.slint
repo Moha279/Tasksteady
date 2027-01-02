@@ -444,7 +444,6 @@ export component Field inherits Rectangle {
     callback accepted();
     // Has the keyboard as soon as it is shown.
     in property <bool> first;
-    public function select() { input.select-all(); }
     height: 34px;
     min-width: 60px;
     horizontal-stretch: 1;
@@ -669,7 +668,7 @@ export component Select inherits Press {
                     border-radius: 4px;
                     background: popup.marked == i ? Theme.tint : transparent;
                     TouchArea {
-                        moved => { popup.marked = i; }
+                        changed has-hover => { if (self.has-hover) { popup.marked = i; } }
                         clicked => { root.choose(i); popup.close(); }
                     }
                     Label { x: 8px; width: parent.width - 16px; text: option; }

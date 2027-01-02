@@ -34,7 +34,7 @@ fn dates(monday: Day) -> String {
 }
 
 fn figures(week: &Week) -> Vec<Figure> {
-    let figure = |value: String, words: &str| Figure { value: value.into(), unit: "".into(), words: words.into() };
+    let figure = |value: String, words: &str| Figure { value: value.into(), words: words.into() };
     let one = |n: u32, one: &'static str, more: &'static str| figure(n.to_string(), if n == 1 { one } else { more });
     vec![
         one(week.good, "good day", "good days"),

@@ -5,7 +5,7 @@ use crate::main_window::{Main, sync};
 use crate::{Data, view};
 use chrono::Days;
 use tasksteady::day::{Quarter, week_start};
-use tasksteady::{goals, score, subjects};
+use tasksteady::{goals, score, subjects, tasks};
 use slint::{Global, ModelRc, VecModel};
 
 impl App {
@@ -28,13 +28,18 @@ impl App {
         data.set_weekday(view::weekday(today));
         data.set_home_bold(bold.into());
         data.set_home_words(words.into());
-        data.set_planned(self.score.get().planned as i32);
         sync(&main.home_days, days);
         sync(&main.plan, view::next_rows(db, today)?);
+        data.set_plan_words(match (tasks::due(db, today)?.len(), self.score.get().planned) {
+            (0, 0) => "Nothing planned yet.".into(),
+            (0, _) => "All done for today.".into(),
+            (1, _) => "1 task is due.".into(),
+            (due, _) => format!("{due} tasks are due.").into(),
+        });
         sync(&main.home_goals, view::home_goals(db, today)?);
         let none = goals::in_quarter(db, Quarter::of(today))?.is_empty();
         data.set_home_goals_words(if none { "No goals for this quarter yet." } else { "All goals for this quarter are reached." }.into());
-        data.set_figures(ModelRc::new(VecModel::from(view::figures(db, &all, minutes.iter().sum(), today)?)));
+        data.set_figures(ModelRc::new(VecModel::from(view::figures(db, &all, subjects::minutes_between(db, None, monday, monday + Days::new(6))?, today)?)));
         Ok(())
     }
 }

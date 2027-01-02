@@ -5,7 +5,6 @@ import { Small } from "parts.slint";
 // Minutes per day of a week.
 export component Bars inherits HorizontalLayout {
     in property <[Bar]> bars;
-    in property <bool> numbers;
     spacing: 8px;
     for bar in root.bars: VerticalLayout {
         horizontal-stretch: 1;
@@ -20,12 +19,12 @@ export component Bars inherits HorizontalLayout {
             column := Rectangle {
                 y: parent.height - self.height;
                 width: min(parent.width, 44px);
-                height: (parent.height - (root.numbers ? 18px : 0px)) * bar.part;
+                height: (parent.height - 18px) * bar.part;
                 background: bar.now ? Theme.kept : Theme.kept-2;
                 border-top-left-radius: 4px;
                 border-top-right-radius: 4px;
             }
-            if root.numbers && bar.minutes > 0: Small { y: column.y - 18px; height: 17px; width: 100%; text: bar.hours; font-family: Theme.number-font; horizontal-alignment: center; }
+            if bar.minutes > 0: Small { y: column.y - 18px; height: 17px; width: 100%; text: bar.hours; font-family: Theme.number-font; horizontal-alignment: center; }
         }
         Small { text: bar.label; height: 17px; horizontal-alignment: center; color: bar.now ? Theme.ink : Theme.soft; font-weight: bar.now ? 600 : 400; }
     }
