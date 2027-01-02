@@ -38,9 +38,9 @@ export struct Bar { label: string, minutes: int, hours: string, part: float, now
 export struct SubjectRow { key: int, title: string, today: string, total: string }
 // The clock still counts for a `running` session.
 export struct SessionRow { id: int, at: string, minutes: string, pick: int, note: string, running: bool }
-// One day of the line on Home. `at` runs from 0 to 1 across, `value` and `dot` from 0 to 1 upwards.
-export struct DayPoint { shown: bool, at: float, value: float, dot: float, words: string, day: string }
-export struct AxisMark { at: float, text: string, now: bool }
+// One ring on Home, or one day of its calendar. `part` of the plan is done. `band` runs from 0 to 3, a good day; -1 has no plan.
+// `words`: the whole day in one line.
+export struct HomeDay { name: string, count: string, focus: string, part: float, band: int, now: bool, future: bool, words: string }
 export struct Figure { value: string, unit: string, words: string }
 export struct NoteRow { id: int, title: string, text: string, at: string }
 
@@ -55,20 +55,11 @@ export global Data {
     in property <string> answer;
 
     in-out property <bool> month;
-    in property <string> steady-value;
-    in property <string> steady-words;
-    // Drawn in a box of 1000 by 1000.
-    in property <string> steady-line;
-    in property <string> steady-area;
-    in property <string> steady-last;
-    in property <[DayPoint]> points;
-    in property <int> slots: 7;
-    in property <[AxisMark]> axis;
+    in property <[HomeDay]> home-days;
+    in property <string> home-bold;
+    in property <string> home-words;
     in property <[PinRow]> plan;
-    in property <string> plan-words;
-    in property <string> plan-more;
-    in property <string> week-focus;
-    in property <[Bar]> week-bars;
+    in property <[TodayGoal]> home-goals;
     in property <[Figure]> figures;
 
     // The one timer. When the time is up, this page is at the break already, or idle if there is none.

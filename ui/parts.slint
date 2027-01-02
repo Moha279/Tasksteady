@@ -6,6 +6,8 @@ export global Keyboard {
     in-out property <int> moves;
     in-out property <Point> at;
     in-out property <length> height;
+    // The last click was made with a key.
+    in-out property <bool> clicked;
     // The new scroll position for a list at `list` with the given size: the focused row and a part of the next one show.
     public pure function follow(list: Point, width: length, height: length, scrolled: length, content: length) -> length {
         if (self.at.x < list.x || self.at.x > list.x + width || self.at.y + self.height < list.y || self.at.y > list.y + height) {
@@ -51,6 +53,7 @@ export component Press inherits Rectangle {
         }
         key-pressed(event) => {
             if (event.text == Key.Return || event.text == " ") {
+                Keyboard.clicked = true;
                 root.clicked();
                 return accept;
             }
@@ -59,7 +62,7 @@ export component Press inherits Rectangle {
         touch := TouchArea {
             enabled: root.enabled;
             mouse-cursor: pointer;
-            clicked => { Tips.over(""); root.clicked(); }
+            clicked => { Tips.over(""); Keyboard.clicked = false; root.clicked(); }
         }
     }
 

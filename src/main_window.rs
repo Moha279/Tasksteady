@@ -3,7 +3,7 @@
 
 use crate::app::{App, Gone, on, when_created};
 use crate::{Act, Data, Date, Form, FormKind, MainWindow, TodayKind, today, view, win};
-use crate::{BookRow, CheckRow, CopyRow, GoalRow, ListRow, NoteRow, PinRow, QuarterRow, SessionRow, SubjectRow, TaskRow, TodayGoal, TodayLine, TodayRow, WeekLine};
+use crate::{BookRow, CheckRow, CopyRow, GoalRow, HomeDay, ListRow, NoteRow, PinRow, QuarterRow, SessionRow, SubjectRow, TaskRow, TodayGoal, TodayLine, TodayRow, WeekLine};
 use chrono::{Datelike, Days};
 use tasksteady::day::{Day, Quarter};
 use tasksteady::db::Db;
@@ -88,6 +88,8 @@ pub struct Main {
     wishes: Rows<CheckRow>,
     quarters: Rows<QuarterRow>,
     pub plan: Rows<PinRow>,
+    pub home_days: Rows<HomeDay>,
+    pub home_goals: Rows<TodayGoal>,
     pub focus_on: Rows<SharedString>,
     pub sessions: Rows<SessionRow>,
     pub subjects: Rows<SubjectRow>,
@@ -188,6 +190,8 @@ impl App {
                 wishes: Rows::default(),
                 quarters: Rows::default(),
                 plan: Rows::default(),
+                home_days: Rows::default(),
+                home_goals: Rows::default(),
                 focus_on: Rows::default(),
                 sessions: Rows::default(),
                 subjects: Rows::default(),
@@ -986,6 +990,8 @@ impl Main {
         data.set_wishes(self.wishes.clone().into());
         data.set_quarters(self.quarters.clone().into());
         data.set_plan(self.plan.clone().into());
+        data.set_home_days(self.home_days.clone().into());
+        data.set_home_goals(self.home_goals.clone().into());
         data.set_focus_on(self.focus_on.clone().into());
         data.set_sessions(self.sessions.clone().into());
         data.set_subjects(self.subjects.clone().into());

@@ -1,6 +1,6 @@
 //! Turns stored data into the rows the windows show.
 
-use crate::{AxisMark, Bar, BookRow, CheckRow, CopyRow, Date, DayPoint, Figure, GoalRow, ListRow, Mark, NoteRow, PinRow, RoutineRow, SessionRow, SubjectRow, TaskRow, WeekLine};
+use crate::{Bar, BookRow, CheckRow, CopyRow, Date, Figure, GoalRow, HomeDay, ListRow, Mark, NoteRow, PinRow, RoutineRow, SessionRow, SubjectRow, TaskRow, TodayGoal, WeekLine};
 use chrono::{Datelike, Days, Months, NaiveDateTime, TimeDelta};
 use tasksteady::day::{Day, Quarter, logical_day, week_start};
 use tasksteady::db::Db;
@@ -107,9 +107,15 @@ pub fn pin_rows(db: &Db, list: PinnedList, today: Day) -> Result<Vec<PinRow>> {
         PinnedList::Today => (tasks::pinned_today(db, today)?, routines::due_on(db, today)?),
         other => (tasks::in_list(db, &list_ref(pin_key(Some(other))), today)?, Vec::new()),
     };
-    let task = |t: &Task| PinRow { is_task: true, task: task_row(t, today), routine: RoutineRow::default() };
-    let routine = |r: &RoutineToday| PinRow { is_task: false, task: TaskRow::default(), routine: routine_row(r, "".into()) };
-    Ok(tasks.iter().map(task).chain(routines.iter().filter(|r| !r.done).map(routine)).collect())
+    Ok(tasks.iter().map(|t| task_pin(t, today)).chain(routines.iter().filter(|r| !r.done).map(routine_pin)).collect())
+}
+
+fn task_pin(t: &Task, today: Day) -> PinRow {
+    PinRow { is_task: true, task: task_row(t, today), routine: RoutineRow::default() }
+}
+
+fn routine_pin(r: &RoutineToday) -> PinRow {
+    PinRow { is_task: false, task: TaskRow::default(), routine: routine_row(r, "".into()) }
 }
 
 /// The lists that can be pinned, with their names.
@@ -289,7 +295,6 @@ pub fn goal_rows(db: &Db, q: Quarter, today: Day) -> Result<Vec<GoalRow>> {
     let row = |g: goals::Goal| {
         let progress = goals::progress(db, &g)?;
         let done = g.done_day.is_some();
-        let unit = if g.book_id.is_some() { "pages" } else { "tasks" };
         let over = !done && q.last_day() < today;
         Ok(GoalRow {
             id: g.id as i32,
@@ -299,7 +304,8 @@ pub fn goal_rows(db: &Db, q: Quarter, today: Day) -> Result<Vec<GoalRow>> {
             value: if done { 1.0 } else { progress.map_or(0.0, |(part, all)| part as f32 / all as f32) },
             note: match progress {
                 _ if done => "Reached".into(),
-                Some((part, all)) => format!("{part} of {all} {unit}").into(),
+                Some((page, all)) if g.book_id.is_some() => format!("{page} of {all} pages").into(),
+                Some((done, all)) => format!("{done} of {all} task{}", if all == 1 { "" } else { "s" }).into(),
                 None => "No tasks linked yet".into(),
             },
             r#move: match q.next() {
@@ -537,128 +543,93 @@ pub fn ring(part: f32) -> String {
 
 // ---- Home
 
-/// The line that shows how steady the user is. The drawings use a box of 1000 by 1000.
-#[derive(Default)]
-pub struct Steady {
-    pub points: Vec<DayPoint>,
-    pub line: String,
-    pub area: String,
-    /// From the last finished day to today, which is not over yet.
-    pub last: String,
-    pub axis: Vec<AxisMark>,
-    pub slots: i32,
-}
-
-/// `days` reach back a week before `from`, for the average. `slots` days are drawn, and those after `today` stay empty.
-/// With `smooth` the line is the average of 7 days, because single days jump too much.
-pub fn steady(days: &[DayScore], from: Day, slots: u32, today: Day, smooth: bool) -> Steady {
-    let across = |day: Day| (day - from).num_days() as f32 / (slots - 1) as f32;
-    let place = |at: f32, value: f32| format!("{:.1} {:.1}", at * 1000.0, (1.0 - value) * 1000.0);
-    let mut points = Vec::new();
-    let mut line: Vec<(f32, f32)> = Vec::new();
-    for day in from.iter_days().take(slots as usize).take_while(|d| *d <= today) {
-        let share = days.iter().find(|d| d.day == day).and_then(score::share);
-        let week: Vec<DayScore> = days.iter().filter(|d| d.day <= day && d.day > day - Days::new(7)).copied().collect();
-        let dot = share.unwrap_or(0) as f32 / 100.0;
-        let average = score::mean(&week);
-        let value = if smooth && day != today { average.unwrap_or(0) as f32 / 100.0 } else { dot };
-        if share.is_some() && day != today {
-            line.push((across(day), value));
+/// `count` days from `from` on, one ring each. `minutes` of focus are known for a week, which also names its days.
+pub fn home_days(days: &[DayScore], minutes: &[u32], from: Day, count: usize, today: Day) -> Vec<HomeDay> {
+    let day = |(i, day): (usize, Day)| {
+        let plan = days.iter().find(|d| d.day == day && d.planned > 0);
+        let focus = minutes.get(i).filter(|m| **m > 0).map(|m| format!("{} focus", hours(*m)));
+        let date = day.format(if day == today { "Today, %-d %B" } else { "%a, %-d %B" });
+        let result = match plan {
+            _ if day > today => String::new(),
+            Some(d) => format!(": {} of {} done", d.kept, d.planned),
+            None => ": nothing planned".into(),
+        };
+        HomeDay {
+            name: if count > 7 { day.format("%-d").to_string() } else if day == today { "Today".into() } else { day.format("%a").to_string() }.into(),
+            count: plan.map(|d| format!("{} of {}", d.kept, d.planned)).unwrap_or_default().into(),
+            part: plan.map_or(0.0, |d| d.kept as f32 / d.planned as f32),
+            band: plan.and_then(|d| score::band(d.kept, d.planned)).map_or(-1, i32::from),
+            now: day == today,
+            future: day > today,
+            words: format!("{date}{result}{}", focus.as_ref().map(|f| format!(", {f}")).unwrap_or_default()).into(),
+            focus: focus.unwrap_or_default().into(),
         }
-        let more = average.filter(|_| smooth && day != today).map(|a| format!(", 7 days {a}%")).unwrap_or_default();
-        points.push(DayPoint {
-            shown: share.is_some(),
-            at: across(day),
-            value,
-            dot,
-            words: format!("{}% done{more}", share.unwrap_or(0)).into(),
-            day: day.format("%a, %-d %B").to_string().into(),
-        });
-    }
-    let joined = |all: &[(f32, f32)]| all.iter().map(|(at, value)| place(*at, *value)).collect::<Vec<_>>().join(" L");
-    let mut result = Steady { axis: axis(from, slots, today), slots: slots as i32, ..Default::default() };
-    if let (Some(first), Some(end)) = (line.first(), line.last()) {
-        if line.len() > 1 {
-            result.line = format!("M{}", joined(&line));
-            result.area = format!("M{} L{} L{} Z", place(first.0, 0.0), joined(&line), place(end.0, 0.0));
-        }
-        if let Some(now) = points.last().filter(|p| !smooth && p.shown && across(today) == p.at) {
-            result.last = format!("M{} L{}", place(end.0, end.1), place(now.at, now.dot));
-        }
-    }
-    result.points = points;
-    result
-}
-
-/// Every day of a week, or the first day and the Mondays of a month.
-fn axis(from: Day, slots: u32, today: Day) -> Vec<AxisMark> {
-    let short = slots == 7;
-    let text = |day: Day| match day.weekday() {
-        _ if short => day.format("%a").to_string(),
-        _ if day == from => day.format("%-d %b").to_string(),
-        // Too close to the first one.
-        chrono::Weekday::Mon if day - from > TimeDelta::days(3) => day.format("Mon %-d").to_string(),
-        _ => String::new(),
     };
-    let mark = |(i, day): (usize, Day)| AxisMark { at: i as f32 / (slots - 1) as f32, text: text(day).into(), now: day == today };
-    from.iter_days().take(slots as usize).enumerate().map(mark).filter(|m| !m.text.is_empty()).collect()
+    from.iter_days().take(count).enumerate().map(day).collect()
 }
 
-/// The big number above the line and the words behind it. Only finished days count.
-pub fn steady_text(now: Option<u32>, before: Option<u32>, month: Option<(&str, &str)>) -> (String, String) {
-    let last = month.map_or("Last week".to_string(), |(_, last)| last.into());
-    let before = before.map(|b| format!(" {last}: {b}%")).unwrap_or_default();
-    match (now, month) {
-        (Some(now), None) => (format!("{now}%"), format!("of your plan done this week.{before}")),
-        (Some(now), Some((name, _))) => (format!("{now}%"), format!("of your plan done in {name}.{before}")),
-        (None, _) if before.is_empty() => (String::new(), "Your line starts after your first day.".into()),
-        (None, None) => (String::new(), format!("A new week starts.{before}")),
-        (None, Some(_)) => (String::new(), format!("A new month starts.{before}")),
-    }
+fn is_good(d: &DayScore) -> bool {
+    score::band(d.kept, d.planned) == Some(3)
 }
 
-/// The bold words and the rest of the line above the list of today.
-pub fn plan_text(d: &DayScore) -> (String, String) {
-    match score::to_good(d) {
-        _ if d.planned == 0 => (String::new(), "Nothing planned yet.".into()),
-        0 => ("Today is a good day.".into(), "Well done.".into()),
-        more => (format!("{more} more"), "and today is a good day.".into()),
-    }
+fn good_days(count: usize) -> String {
+    format!("{count} good day{}", if count == 1 { "" } else { "s" })
 }
 
-/// What the day's count is made of: the routines and the starred tasks. Open ones come first.
-pub fn plan_rows(db: &Db, today: Day) -> Result<Vec<PinRow>> {
-    let mut rows: Vec<PinRow> = Vec::new();
-    for t in tasks::starred(db, today)? {
-        rows.push(PinRow { is_task: true, task: task_row(&t, today), routine: RoutineRow::default() });
+/// The bold sentence above the rings and the one behind it. `all` are the results of every day until `today`.
+pub fn week_text(all: &[DayScore], today: Day) -> (String, String) {
+    let now = all.iter().find(|d| d.day == today && d.planned > 0);
+    let today_good = now.is_some_and(is_good);
+    if !today_good && !all.iter().any(|d| d.day < today && d.planned > 0) {
+        return ("Your first ring fills today.".into(), String::new());
     }
-    for r in routines::due_on(db, today)? {
-        rows.push(PinRow { is_task: false, task: TaskRow::default(), routine: routine_row(&r, "".into()) });
-    }
-    rows.sort_by_key(|r| if r.is_task { r.task.done } else { r.routine.done });
-    Ok(rows)
+    let good = all.iter().filter(|d| d.day >= week_start(today) && is_good(d)).count();
+    let bold = if good == 0 { "No good day yet this week.".into() } else { format!("{} so far.", good_days(good)) };
+    let rest = match now.map(score::to_good) {
+        None => String::new(),
+        Some(0) if good == 1 => "It is today.".into(),
+        Some(0) => "Today is one of them.".into(),
+        Some(more) => format!("{more} more and today is {}.", if good == 0 { "the first" } else { "one too" }),
+    };
+    (bold, rest)
+}
+
+/// The same for the calendar that begins with `from`.
+pub fn weeks_text(all: &[DayScore], from: Day) -> (String, String) {
+    let good = all.iter().filter(|d| d.day >= from && is_good(d)).count();
+    let bold = if good == 0 { "No good day yet.".into() } else { format!("{}.", good_days(good)) };
+    (bold, "The darker a day, the more of its plan you did.".into())
+}
+
+/// The open part of what the day's count is made of: starred tasks, then routines.
+pub fn next_rows(db: &Db, today: Day) -> Result<Vec<PinRow>> {
+    let tasks = tasks::starred(db, today)?.into_iter().filter(|t| t.done_day.is_none()).map(|t| task_pin(&t, today));
+    let routines = routines::due_on(db, today)?.into_iter().filter(|r| !r.done).map(|r| routine_pin(&r));
+    Ok(tasks.chain(routines).collect())
+}
+
+/// The goals of this quarter that are not reached yet.
+pub fn home_goals(db: &Db, today: Day) -> Result<Vec<TodayGoal>> {
+    let focus = goals::focus_seconds(db)?;
+    let open = goals::in_quarter(db, Quarter::of(today))?.into_iter().filter(|g| g.done_day.is_none());
+    open.map(|g| crate::today::goal_row(db, &g, 0.0, focus.get(&g.id).map_or(0, |s| s / 60))).collect()
 }
 
 /// `all` are the results of every day until `today`.
-pub fn figures(db: &Db, all: &[DayScore], today: Day) -> Result<Vec<Figure>> {
-    let figure = |value: String, unit: &str, words: String| Figure { value: value.into(), unit: unit.into(), words: words.into() };
-    let month = today.format("%B").to_string();
+pub fn figures(db: &Db, all: &[DayScore], week_minutes: u32, today: Day) -> Result<Vec<Figure>> {
+    let figure = |value: String, words: String| Figure { value: value.into(), unit: "".into(), words: words.into() };
     let first = today.with_day(1).expect("every month has a first day");
     let (run, best) = score::runs(all, today);
-    let over: Vec<u32> = all.iter().filter(|d| d.day >= first && d.day < today).filter_map(score::share).collect();
-    let good = over.iter().filter(|s| **s >= score::GOOD).count();
-    let focused = subjects::minutes_between(db, first, today)?;
-    let (focused, unit) = if focused < 60 { (focused, "min") } else { (focused / 60, "h") };
     let goals = goals::week_goals(db, today)?;
     let reached = goals.iter().filter(|g| g.done_day.is_some()).count();
     Ok(vec![
-        figure(run.to_string(), if run == 1 { "day" } else { "days" }, format!("in a row with at least half the plan. Best: {best}")),
-        figure(good.to_string(), &format!("of {}", over.len()), format!("good days in {month}, with 80% or more done")),
-        figure(focused.to_string(), unit, format!("focused in {month}")),
+        figure(format!("{run} day{}", if run == 1 { "" } else { "s" }), format!("in a row. Best: {best}")),
+        figure(time_text(week_minutes), "focus this week".into()),
+        figure(time_text(subjects::minutes_between(db, first, today)?), today.format("focus in %B").to_string()),
         if goals.is_empty() {
-            figure("0".into(), "", "No goals for this week yet".into())
+            figure("0".into(), "No goals for this week yet".into())
         } else {
-            figure(reached.to_string(), &format!("of {}", goals.len()), "weekly goals reached".into())
+            figure(format!("{reached} of {}", goals.len()), "weekly goals reached".into())
         },
     ])
 }
@@ -1040,52 +1011,90 @@ mod tests {
     }
 
     #[test]
-    fn week_line_joins_the_days() {
-        // Tuesday had no plan, so the line goes straight on to Wednesday.
-        let days = day_scores(feb(8), &[(2, 4), (0, 0), (4, 4), (1, 4)]);
-        let s = steady(&days, feb(8), 7, feb(11), false);
-        assert_eq!(s.line, "M0.0 500.0 L333.3 0.0");
-        assert_eq!(s.area, "M0.0 1000.0 L0.0 500.0 L333.3 0.0 L333.3 1000.0 Z");
-        assert_eq!(s.last, "M333.3 0.0 L500.0 750.0");
-        assert_eq!(s.points.iter().map(|p| p.shown).collect::<Vec<_>>(), [true, false, true, true]);
-        assert_eq!((s.points[2].words.as_str(), s.points[2].day.as_str()), ("100% done", "Wed, 10 February"));
-        assert_eq!((s.axis.len(), s.axis[3].text.as_str(), s.axis[3].now), (7, "Thu", true));
+    fn a_week_of_rings() {
+        let days = day_scores(feb(8), &[(4, 5), (0, 0), (3, 4), (1, 4)]);
+        let week = home_days(&days, &[65, 0, 110, 0, 0, 0, 0], feb(8), 7, feb(11));
+        let short = |i: usize| (week[i].name.as_str(), week[i].count.as_str(), week[i].focus.as_str(), week[i].band);
+        assert_eq!(short(0), ("Mon", "4 of 5", "1:05 focus", 3));
+        assert_eq!(short(1), ("Tue", "", "", -1), "no plan, no count");
+        assert_eq!((short(3), week[3].part), (("Today", "1 of 4", "", 1), 0.25));
+        assert_eq!(short(4), ("Fri", "", "", -1));
+        assert_eq!(week.iter().map(|d| (d.now, d.future)).collect::<Vec<_>>()[2..5], [(false, false), (true, false), (false, true)]);
+        assert_eq!(
+            [1, 2, 3, 4].map(|i| week[i].words.to_string()),
+            ["Tue, 9 February: nothing planned", "Wed, 10 February: 3 of 4 done, 1:50 focus", "Today, 11 February: 1 of 4 done", "Fri, 12 February"]
+        );
     }
 
     #[test]
-    fn month_line_is_the_average_of_seven_days() {
-        let days = day_scores(feb(1) - Days::new(6), &[(1, 1), (1, 1), (1, 1), (1, 1), (1, 1), (1, 1), (0, 1), (0, 1), (1, 1)]);
-        let s = steady(&days, feb(1), 28, feb(3), true);
-        assert_eq!((s.points[0].dot, s.points[0].value), (0.0, 0.86));
-        assert_eq!(s.points[1].words, "0% done, 7 days 71%");
-        assert_eq!((s.points[2].value, s.points[2].words.as_str()), (1.0, "100% done"), "today stands alone");
-        assert_eq!((s.points.len(), s.last.as_str()), (3, ""));
-        assert_eq!(s.axis.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["1 Feb", "Mon 8", "Mon 15", "Mon 22"]);
+    fn five_weeks_end_with_this_one() {
+        let first = feb(8) - Days::new(28);
+        let days = home_days(&day_scores(first, &[(1, 1)]), &[], first, 35, feb(11));
+        assert_eq!((days.len(), first.weekday(), days[0].name.as_str(), days[0].band), (35, chrono::Weekday::Mon, "11", 3));
+        assert_eq!((days[31].name.as_str(), days[31].now, days[34].future), ("11", true, true));
     }
 
     #[test]
-    fn no_days_no_line() {
-        let s = steady(&[], feb(8), 7, feb(8), false);
-        assert_eq!((s.line.as_str(), s.area.as_str(), s.last.as_str(), s.points.len()), ("", "", "", 1));
-        assert!(!s.points[0].shown);
-        assert_eq!(steady_text(None, None, None).1, "Your line starts after your first day.");
-        assert_eq!(steady_text(None, Some(76), None), ("".into(), "A new week starts. Last week: 76%".into()));
-        assert_eq!(steady_text(Some(85), Some(76), None), ("85%".into(), "of your plan done this week. Last week: 76%".into()));
-        assert_eq!(steady_text(Some(75), None, Some(("May", "April"))), ("75%".into(), "of your plan done in May.".into()));
-        let db = open_memory();
-        let f = figures(&db, &[], feb(8)).unwrap();
-        assert_eq!((f[0].value.as_str(), f[1].unit.as_str(), f[2].unit.as_str()), ("0", "of 0", "min"));
+    fn the_week_in_words() {
+        let say = |all: &[(u32, u32)], today| {
+            let (bold, rest) = week_text(&day_scores(feb(8), all), feb(today));
+            format!("{bold}|{rest}")
+        };
+        assert_eq!(say(&[(5, 5), (4, 5), (5, 5), (0, 5)], 11), "3 good days so far.|4 more and today is one too.");
+        assert_eq!(say(&[(5, 5), (4, 5), (4, 5)], 10), "3 good days so far.|Today is one of them.");
+        assert_eq!(say(&[(5, 5), (1, 5)], 9), "1 good day so far.|3 more and today is one too.");
+        assert_eq!(say(&[(1, 5), (5, 5)], 9), "1 good day so far.|It is today.");
+        assert_eq!(say(&[(1, 5), (0, 5)], 9), "No good day yet this week.|4 more and today is the first.");
+        assert_eq!(say(&[(5, 5), (0, 0)], 9), "1 good day so far.|");
+        assert_eq!(say(&[(0, 5)], 8), "Your first ring fills today.|");
+        assert_eq!(say(&[], 8), "Your first ring fills today.|");
+        assert_eq!(say(&[(5, 5), (5, 5), (5, 5), (5, 5), (5, 5), (5, 5), (5, 5), (0, 2)], 15), "No good day yet this week.|2 more and today is the first.");
     }
 
     #[test]
-    fn plan_of_the_day() {
-        let day = |kept, planned| plan_text(&DayScore { day: feb(1), kept, planned }).0;
-        assert_eq!((day(2, 5), day(4, 5), day(0, 0)), ("2 more".into(), "Today is a good day.".into(), String::new()));
+    fn five_weeks_in_words() {
+        let say = |all: &[(u32, u32)]| weeks_text(&day_scores(feb(8), all), feb(8) - Days::new(28)).0;
+        assert_eq!([say(&[]), say(&[(5, 5)]), say(&[(5, 5), (1, 5), (4, 5)])], ["No good day yet.", "1 good day.", "2 good days."]);
+        assert_eq!(weeks_text(&day_scores(feb(8), &[(1, 1)]), feb(9)).0, "No good day yet.", "only the days in sight count");
+    }
+
+    #[test]
+    fn next_has_only_open_items() {
         let db = sample();
-        let score = score::refresh_today(&db, feb(11)).unwrap();
-        let rows = plan_rows(&db, feb(11)).unwrap();
-        assert_eq!(rows.len() as u32, score.planned, "the list and the count agree");
-        assert!(rows.last().unwrap().routine.done, "what is done comes last");
+        let titles = || next_rows(&db, feb(11)).unwrap().iter().map(|r| format!("{}{}", r.task.title, r.routine.title)).collect::<Vec<_>>();
+        assert_eq!(titles(), ["Hand in the lab report", "Plan the training weeks", "Exercise", "Study", "Read Walden"]);
+        tasks::set_done(&db, 1, Some(feb(11))).unwrap();
+        routines::set_tick(&db, 4, feb(11), true).unwrap();
+        assert_eq!(titles(), ["Hand in the lab report", "Study", "Read Walden"]);
+    }
+
+    #[test]
+    fn goals_of_this_quarter_that_are_open() {
+        let db = open_memory();
+        let add = |title: &str, q| goals::add(&db, title, Quarter { year: 2027, q }, None).unwrap();
+        let (reached, _) = (add("Pass the exam", 1), add("Run a half marathon", 1));
+        add("Learn to swim", 2);
+        add("Read 12 books", 0);
+        goals::set_done(&db, reached, Some(feb(10))).unwrap();
+        let shown: Vec<_> = home_goals(&db, feb(11)).unwrap().iter().map(|g| (g.title.to_string(), g.tint)).collect();
+        assert_eq!(shown, [("Run a half marathon".into(), 1)]);
+    }
+
+    #[test]
+    fn figures_name_week_and_month() {
+        let db = open_memory();
+        let words = |f: Vec<Figure>| f.iter().map(|f| format!("{}|{}", f.value, f.words)).collect::<Vec<_>>();
+        assert_eq!(
+            words(figures(&db, &[], 0, feb(8)).unwrap()),
+            ["0 days|in a row. Best: 0", "0 min|focus this week", "0 min|focus in February", "0|No goals for this week yet"]
+        );
+        let target = Target { source: Source::Free, list_id: None, goal_id: None, title: "s".into() };
+        focus::save(&db, &focus::Session { row: None, target, started: 0, ended: 0, seconds: 7500, note: String::new() }, feb(2)).unwrap();
+        goals::add_week(&db, "Call home").unwrap();
+        assert_eq!(
+            words(figures(&db, &day_scores(feb(8), &[(1, 1)]), 65, feb(8)).unwrap()),
+            ["1 day|in a row. Best: 1", "1 h 5 min|focus this week", "2 h 5 min|focus in February", "0 of 1|weekly goals reached"]
+        );
     }
 
     #[test]

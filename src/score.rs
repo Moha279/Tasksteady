@@ -110,18 +110,6 @@ pub fn band(kept: u32, planned: u32) -> Option<u8> {
     })
 }
 
-/// How much of the day's plan was done, in percent. None when nothing was planned.
-pub fn share(d: &DayScore) -> Option<u32> {
-    (d.kept * 100).checked_div(d.planned)
-}
-
-/// The average share of these days, without those that had no plan.
-pub fn mean(days: &[DayScore]) -> Option<u32> {
-    let shares: Vec<u32> = days.iter().filter_map(share).collect();
-    let count = shares.len() as u32;
-    (shares.iter().sum::<u32>() + count / 2).checked_div(count)
-}
-
 /// Days in a row with at least half of the plan done: now, and the best ever. Days without a plan are skipped,
 /// and `today` ends nothing before it is over.
 pub fn runs(days: &[DayScore], today: Day) -> (u32, u32) {
@@ -367,13 +355,6 @@ mod tests {
 
     fn scores(all: &[(u32, u32)]) -> Vec<DayScore> {
         all.iter().enumerate().map(|(i, (kept, planned))| DayScore { day: feb(i as u32 + 1), kept: *kept, planned: *planned }).collect()
-    }
-
-    #[test]
-    fn mean_leaves_out_days_without_a_plan() {
-        assert_eq!(mean(&scores(&[(1, 2), (0, 0), (4, 4)])), Some(75));
-        assert_eq!(mean(&scores(&[(0, 0)])), None);
-        assert_eq!(mean(&[]), None);
     }
 
     #[test]
