@@ -36,17 +36,15 @@ const words = $$('#doc s');
 
 const text = (els, v) => els.forEach(e => { if (e.textContent !== v) e.textContent = v; });
 const boxes = $$('[data-k]'), els = {};
-for (const n of ['time', 'left', 'study', 'read', 'share', 'n', 'msg', 'run']) els[n] = $$(`[data-${n}]`);
+for (const n of ['time', 'left', 'study', 'read', 'share', 'n', 'msg', 'more', 'too', 'race', 'race-n', 'book', 'page', 'run']) els[n] = $$(`[data-${n}]`);
 const width = (e, v) => { e.style.transform = `scaleX(${v})`; };
 const live = { v: 0, rise: story ? 0 : 1 };
 let shownPages = 0, turning = null, shownCount = -1, running = false, dockHour = '';
 
 function drawToday() {
-  const v = live.v * live.rise, y = 100 - v;
-  $('#today-dot').style.top = y + '%';
-  $('#now-line').setAttribute('d', `M400 25 500 ${y}`);
-  text([$('#today-pct')], Math.round(v) + '%');
-  $('#today-dot').classList.toggle('is-good', v >= 80);
+  const v = live.v * live.rise;
+  $('#today-arc').setAttribute('stroke-dasharray', `${v} 100`);
+  $('#today-ring').classList.toggle('good', v >= 80);
 }
 function render() {
   boxes.forEach(b => { const d = done(b.dataset.k); if (b.checked !== d) b.checked = d; });
@@ -60,13 +58,18 @@ function render() {
     shownCount = n;
     text(els.n, String(n));
     text(els.msg, n === 6 ? 'Everything done. A full day.' : n === 5 ? 'Today is a good day.' : `${5 - n} more and today is a good day.`);
+    text(els.more, n >= 5 ? ', a good day' : `, ${5 - n} more for a good day`);
+    text(els.too, n >= 5 ? 'Today is one too.' : `${5 - n} more and today is one too.`);
+    text(els['race-n'], S.ticks.weeks ? '1' : '0');
+    els.race.forEach(e => width(e, S.ticks.weeks ? .5 : 0));
+    $$('#threads path').forEach(p => p.classList.toggle('full', done(p.dataset.of)));   // what is done gives its line the full colour
     els.share.forEach(e => width(e, n / 6));
     gsap.to(live, { v: share(), duration: time(.55), overwrite: 'auto', onUpdate: drawToday });
     drawToday(); bits?.measure();
   }
   const page = START + S.pages, right = page + page % 2, read = S.pages;
   if (read !== shownPages || !render.once) {
-    text([$('#pages-n')], String(read)); text([$('#f-page')], String(page)); text([$('#f-rout')], String(Math.min(read, 5))); text([$('#f-left')], String(BOOK - page));
+    text([$('#pages-n')], String(read)); text([$('#f-page'), ...els.page], String(page)); els.book.forEach(e => width(e, page / BOOK)); text([$('#f-rout')], String(Math.min(read, 5))); text([$('#f-left')], String(BOOK - page));
     text([$('#pg-r')], String(right)); text([$('#pg-l')], String(right - 1));
     if (+$('#pages').value !== read) $('#pages').value = read;
     const to = (id, v) => gsap.to(id, { scaleX: v, duration: time(.35), overwrite: true });
@@ -79,6 +82,21 @@ function render() {
     shownPages = read; render.once = true;
   }
   text([$('#dock-text')], dockHour || `${n} of 6`);
+}
+/* A line from each task and routine to the goal it helps, like on the Today page of the app. */
+function thread() {
+  const at = el => { let y = el.offsetHeight / 2; for (; el.id !== 'plan'; el = el.offsetParent) y += el.offsetTop; return y; };
+  const rows = $$('#plan [data-goal]'), x = rows[0].offsetLeft + rows[0].offsetWidth + 6, aims = $('.aims'), to = aims.offsetLeft + 6, mid = (x + to) / 2;
+  // Each goal stands beside the first row that helps it.
+  for (const name of ['race', 'walden']) {
+    const goal = $('#aim-' + name), label = $('b', goal);
+    goal.style.top = at($(`#plan [data-goal=${name}]`)) - aims.offsetTop - label.offsetTop - 12 + 'px';
+  }
+  $('#threads').replaceChildren(...rows.map(r => {
+    const p = document.createElementNS('http://www.w3.org/2000/svg', 'path'), y = at(r), g = at($(`#plan [data-goal=${r.dataset.goal}]`));
+    p.setAttribute('d', `M${x} ${y}C${mid} ${y} ${mid} ${g} ${to} ${g}`); p.setAttribute('pathLength', 1); p.setAttribute('class', r.dataset.goal); p.dataset.of = $('input', r).dataset.k; p.classList.toggle('full', done(p.dataset.of));
+    return p;
+  }));
 }
 let fast = null, stamp = Date.now(), tick = null;
 function runs(on) {
@@ -172,25 +190,26 @@ tab.addEventListener('click', () => setCard(!open));
 $('#dock-close').addEventListener('click', () => setCard(false, true));
 addEventListener('keydown', e => { if (e.key === 'Escape' && open) setCard(false, true); });
 
-/* ---------- 2,016 squares: the week line, then 4.0 MB, then the memory of a PC ---------- */
+/* ---------- 2,016 squares: the rings of the week, then 4.0 MB, then the memory of a PC ---------- */
 const canvas = $('#bits'), ctx = canvas.getContext('2d');
 let bits = null;
 function makeBits() {
   const N = 2016, WEEK = [100, 75, 100, 50, 75], rnd = Float32Array.from({ length: N * 2 }, (_, i) => { const s = Math.sin(i * 127.1 + 11.7) * 43758.5453; return s - Math.floor(s); });
-  let W = 0, H = 0, tall = false, dpr = 1, week, digits, grid, chart = null, line, cell, unit;
+  let W = 0, H = 0, tall = false, dpr = 1, week, digits, grid, chart = null, rings, cell, unit;
   const byX = pts => pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  /* N points along a line through the days. */
-  function along(p) {
-    const len = p.slice(1).map((q, i) => Math.hypot(q[0] - p[i][0], q[1] - p[i][1])), all = len.reduce((a, b) => a + b, 0), out = [];
+  /* N points along the rings, each ring filled as far as its day. */
+  function along(rings) {
+    const all = rings.reduce((sum, r, i) => sum + r.r * fillOf(i), 0), out = [];
     let k = 0, from = 0;
     for (let i = 0; i < N; i++) {
-      const at = i / (N - 1) * all;
-      while (k < len.length - 1 && at > from + len[k]) from += len[k++];
-      const f = len[k] ? (at - from) / len[k] : 0;
-      out.push([p[k][0] + (p[k + 1][0] - p[k][0]) * f, p[k][1] + (p[k + 1][1] - p[k][1]) * f]);
+      const at = (i + .5) / N * all;
+      while (k < rings.length - 1 && at > from + rings[k].r * fillOf(k)) { from += rings[k].r * fillOf(k); k++; }
+      const c = rings[k], turn = (at - from) / c.r * Math.PI * 2, r = c.r * (1 + (i % 5 - 2) * .055);   // five rows of squares make the ring thick
+      out.push([c.x + Math.sin(turn) * r, c.y - Math.cos(turn) * r]);
     }
     return out;
   }
+  const fillOf = i => (i < 5 ? WEEK[i] : share()) / 100;
   function type() {
     const w = 900, h = 330, c = document.createElement('canvas'), x = c.getContext('2d', { willReadFrequently: true });
     c.width = w; c.height = h; x.font = '800 340px "Sofia Condensed",sans-serif';
@@ -206,10 +225,10 @@ function makeBits() {
   const self = {
     measure() {
       if (!W) return;
-      const x0 = W * (tall ? .1 : .12), x1 = W * (tall ? .9 : .88), y0 = H * (tall ? .4 : .36), y1 = H * (tall ? .8 : .84);
-      line = [...WEEK, share()].map((v, i) => [x0 + (x1 - x0) * i / 6, y1 - (y1 - y0) * v / 100]);
-      line.box = { x0, x1, y0, y1 };
-      week = along(line);
+      // One row of seven, or four and three on a tall screen.
+      const cols = tall ? 4 : 7, step = W * (tall ? .9 : .86) / cols, r = Math.min(step * .36, H * (tall ? .085 : .2));
+      rings = Array.from({ length: 7 }, (_, i) => ({ x: W / 2 + (i % cols - ((i < 4 || !tall ? cols : 3) - 1) / 2) * step, y: tall ? H * (i < 4 ? .48 : .72) : H * .56, r }));
+      week = along(rings.slice(0, 6));
     },
     size(w, h, t) {
       W = w; H = h; tall = t; unit = Math.min(w / (t ? 390 : 1440), h / (t ? 844 : 900));
@@ -221,25 +240,25 @@ function makeBits() {
       self.one = Math.floor(cols * .62) * rows + Math.floor(rows / 2);
       self.last = -1;
     },
-    saturday: () => line[5],
+    saturday: () => rings[5],
     /* Where the chart in the app window is on the screen right now. */
-    follow() { chart = along($$('#plot .dot, #today-dot').map(d => { const r = d.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })); },
+    follow() { chart = along($$('#rings svg').slice(0, 6).map(d => { const r = d.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, r: r.width * .44 }; })); },
     draw(a, b, c, alpha) {
       const key = a * 1e6 + b * 1e4 + c * 100 + alpha + live.v / 1e4;
       if (key === self.last) return;
       self.last = key;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
       if (!alpha) return;
-      const { x0, x1, y0, y1 } = line.box, days = part(a, .55, 1) * (1 - part(b, 0, .3)) * alpha;
+      const days = part(a, .55, 1) * (1 - part(b, 0, .3)) * alpha;
       if (days) {
-        ctx.globalAlpha = days; ctx.fillStyle = '#dbe7e7'; ctx.strokeStyle = '#7fb0b0'; ctx.lineWidth = 2; ctx.setLineDash([2, 7]);
-        const g = y1 - (y1 - y0) * .8; ctx.beginPath(); ctx.moveTo(x0, g); ctx.lineTo(x1, g); ctx.stroke();
-        ctx.font = `500 ${15 * Math.max(1, unit)}px "Sofia Sans",sans-serif`; ctx.textAlign = 'left'; ctx.fillText('Good day: 80%', x0 + (x1 - x0) * .42, g - 9);
-        ctx.textAlign = 'center';
-        'Mon Tue Wed Thu Fri Sat Sun'.split(' ').forEach((d, i) => ctx.fillText(d, x0 + (x1 - x0) * i / 6, y1 + 30));
-        ctx.fillStyle = '#ffd43b';
-        line.forEach(([x, y], i) => { const r = (i === 5 ? 15 : 9) * Math.max(.8, unit); ctx.fillRect(x - r, y - r, r * 2, r * 2); });
-        ctx.font = `750 ${30 * Math.max(.8, unit)}px "Sofia Condensed",sans-serif`; ctx.textAlign = 'left'; ctx.fillText(Math.round(share()) + '%', line[5][0] + 24 * Math.max(.8, unit), line[5][1] + 9);
+        const k = Math.max(.8, unit);
+        ctx.globalAlpha = days; ctx.textAlign = 'center';
+        'Mon Tue Wed Thu Fri Sat Sun'.split(' ').forEach((d, i) => {
+          const c = rings[i], did = [4, 3, 4, 2, 3, count()][i];
+          ctx.strokeStyle = '#1d4f53'; ctx.lineWidth = c.r * .26; ctx.beginPath(); ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2); ctx.stroke();
+          ctx.fillStyle = '#dbe7e7'; ctx.font = `500 ${16 * k}px "Sofia Sans",sans-serif`; ctx.fillText(d, c.x, c.y + c.r * 1.2 + 24 * k);
+          if (i < 6) { ctx.fillStyle = fillOf(i) >= .8 ? '#ffd43b' : '#dbe7e7'; ctx.font = `700 ${(tall ? 17 : 27) * k}px "Sofia Condensed",sans-serif`; ctx.fillText(`${did} of ${i < 5 ? 4 : 6}`, c.x, c.y + (tall ? 6 : 9) * k); }
+        });
       }
       const from = chart || week, thin = 3.4 * Math.max(.8, unit), D = digits.step * .84, G = cell * .8, swell = Math.min(W, H) * .16;
       ctx.globalAlpha = alpha;
@@ -281,7 +300,7 @@ if (story) {
   });
   $$('.line').forEach(l => { l.disabled = true; });
   $('.p-lines').before($('.p-doc'));
-  const props = Object.fromEntries(['today', 'home', 'capture', 'timer', 'list', 'note', 'doc', 'lines', 'eve'].map(n => [n, $('.world .p-' + n)]));
+  const props = Object.fromEntries(['today', 'tasks', 'home', 'capture', 'timer', 'list', 'note', 'doc', 'lines', 'eve'].map(n => [n, $('.world .p-' + n)]));
 
   /* Windows fold into their line at the top edge of the desktop, by click or by the story. */
   const folds = {};
@@ -332,8 +351,8 @@ if (story) {
   const fit = ([x, y, w, h], [x0, y0, x1, y1], rx = 0, ry = 0) => ({ fx: x + w / 2, fy: y + h / 2, x: (x0 + x1) / 2, y: (y0 + y1) / 2, s: Math.min((x1 - x0) / w, (y1 - y0) / h), rx, ry });
 
   /* When each scene has settled, in screens of scrolling. Between two of them the camera moves. */
-  const AT = { hero: [0, .35], morning: [1.2, 2.45], forenoon: [3.2, 4.3], noon: [5, 6.5], evening: [7.4, 8.6], night: [9.4, 10.5], week: [11.4, 11.9], digits: [12.8, 13.3], squares: [14.1, 14.7] };
-  const HOURS = [[0, 4], [.35, 4.2], [1.2, 7.5], [2.45, 8.5], [3.2, 9.6], [4.3, 11], [5, 12.2], [6.5, 14], [7.4, 20], [8.6, 21.5], [9.4, 23], [10.5, 24.5], [11.9, 28]];
+  const AT = { hero: [0, .35], morning: [1.2, 2.3], capture: [3, 4.2], forenoon: [4.95, 6.05], noon: [6.75, 8.25], evening: [9.15, 10.35], night: [11.15, 12.25], week: [13.15, 13.65], digits: [14.55, 15.05], squares: [15.85, 16.45] };
+  const HOURS = [[0, 4], [.35, 4.2], [1.2, 7.5], [2.3, 8], [3, 8.3], [4.2, 9], [4.95, 9.6], [6.05, 11], [6.75, 12.2], [8.25, 14], [9.15, 20], [10.35, 21.5], [11.15, 23], [12.25, 24.5], [13.65, 28]];
   const hourAt = t => { let i = 1; while (i < HOURS.length - 1 && t > HOURS[i][0]) i++; const [a, x] = HOURS[i - 1], [b, y] = HOURS[i]; return x + (y - x) * part(t, a, b); };
 
   function build() {
@@ -345,7 +364,7 @@ if (story) {
     root.style.setProperty('--long', (AT.squares[1] * (tall ? 82 : 96) + 100).toFixed(0));
     stage.style.perspective = Math.max(W, H) * 1.15 + 'px';
     stage.style.perspectiveOrigin = `50% ${H / 2}px`;
-    bits.size(W, H, tall);
+    bits.size(W, H, tall); thread();
     T = AT.squares[1];
     const caps = Object.fromEntries(Object.keys(AT).map(n => [n, $('.c-' + n)]));
     const below = n => { const r = caps[n]; return r.offsetTop + r.offsetHeight + 16; };
@@ -353,34 +372,36 @@ if (story) {
     const sat = bits.saturday();
     const cams = tall ? {
       hero: fit([0, 0, 400, 640], [W * .08, below('hero') + 14, W * 1.02, below('hero') + 14 + W * 1.45], 14, -17),
-      morning: fit(plate, [6, below('morning') + 26, W - 6, H - 8], 5, -4),
+      morning: fit(plate, [6, below('morning'), W - 6, H - 8], 5, -4),
+      capture: fit(plate, [6, below('capture') + 26, W - 6, H - 8], 5, -4),
       forenoon: fit([4, 40, 392, 480], [8, below('forenoon'), W - 8, H - 30], 5, 8),
       noon: fit(plate, [6, below('noon'), W - 6, H - 8]),
       evening: fit(plate, [6, below('evening'), W - 6, H - 8], 5, -4),
       night: fit(plate, [6, below('night'), W - 6, H - 8], 3, 3),
     } : {
       hero: fit(plate, [W * .475, H * .13, W * 1.03, H * .9], 9, -21),
-      morning: fit([50, 14, 920, 736], [W * .35, 58, W * .985, H - 34], 5, -8),
+      morning: fit([50, 60, 920, 690], [W * .35, 58, W * .985, H - 34], 5, -8),
+      capture: fit([50, 14, 920, 736], [W * .35, 58, W * .985, H - 34], 4, -5),
       forenoon: fit([890, 74, 480, 480], [W * .03, 80, W * .615, H - 60], 4, 13),
       noon: fit(plate, [W * .05, below('noon') + 8, W * .95, H - 26]),
       evening: fit([105, 115, 1170, 625], [W * .36, 70, W * .90, H - 46], 9, -9),
       night: fit([50, 60, 920, 690], [W * .35, 58, W * .985, H - 34], 3, -6),
     };
-    cams.week = { fx: plate[2] / 2, fy: plate[3] / 2, x: sat[0], y: sat[1], s: 30 / plate[2], rx: 0, ry: 0 };
+    cams.week = { fx: plate[2] / 2, fy: plate[3] / 2, x: sat.x, y: sat.y, s: 30 / plate[2], rx: 0, ry: 0 };
 
-    const sky = { hero: '#0a3b40', morning: '#a9d6d0', forenoon: '#d9ece8', noon: '#ffd43b', evening: '#1d6f73', night: '#072a2e', week: '#072a2e' };
-    const land = { hero: '#062c30', morning: '#78b3ae', forenoon: '#b2d6d1', noon: '#f2b91d', evening: '#0e5054', night: '#052124', week: '#072a2e' };
-    const sun = tall ? { hero: [.74, 1.02, 1], morning: [.86, .3, .8], forenoon: [.5, .2, .7], noon: [.5, .12, 1.3], evening: [.86, .93, 1.2], night: [.9, 1.5, 1.2] }
-      : { hero: [.7, 1.0, 1.25], morning: [.4, .2, .7], forenoon: [.62, .16, .66], noon: [.5, .02, 1.7], evening: [.95, .8, 1.35], night: [1, 1.6, 1.35] };
+    const sky = { hero: '#0a3b40', morning: '#a9d6d0', capture: '#c1e1dc', forenoon: '#d9ece8', noon: '#ffd43b', evening: '#1d6f73', night: '#072a2e', week: '#072a2e' };
+    const land = { hero: '#062c30', morning: '#78b3ae', capture: '#95c5c0', forenoon: '#b2d6d1', noon: '#f2b91d', evening: '#0e5054', night: '#052124', week: '#072a2e' };
+    const sun = tall ? { hero: [.74, 1.02, 1], morning: [.86, .3, .8], capture: [.7, .24, .75], forenoon: [.5, .2, .7], noon: [.5, .12, 1.3], evening: [.86, .93, 1.2], night: [.9, 1.5, 1.2] }
+      : { hero: [.7, 1.0, 1.25], morning: [.4, .2, .7], capture: [.33, .17, .68], forenoon: [.62, .16, .66], noon: [.5, .02, 1.7], evening: [.95, .8, 1.35], night: [1, 1.6, 1.35] };
     const moon = tall ? { hero: [.9, .17], morning: [1.2, -.2], evening: [1.2, -.2], night: [1.2, .2], week: [1.2, .2] } : { hero: [.46, .17], morning: [.3, -.2], evening: [.6, -.2], night: [.91, .13], week: [.93, .09] };
 
-    gsap.set([props.today, props.home, props.doc, props.eve, props.capture, props.timer, props.list, props.note, '#sun', '#moon'], { clearProps: 'all' });
+    gsap.set([props.today, props.tasks, props.home, props.doc, props.eve, props.capture, props.timer, props.list, props.note, '#sun', '#moon'], { clearProps: 'all' });
     Object.assign(cam, cams.hero, { back: 0 });
     const spotSun = n => ({ x: sun[n][0] * W, y: sun[n][1] * H, scale: sun[n][2] }), spotMoon = n => ({ x: moon[n][0] * W, y: moon[n][1] * H });
     gsap.set('#sun', spotSun('hero')); gsap.set('#moon', spotMoon('hero'));
     gsap.set('#sky', { backgroundColor: sky.hero }); gsap.set('#ground', { backgroundColor: land.hero, y: 0 });
     gsap.set('#sun-noon', { opacity: 0 }); gsap.set('#plate-night', { opacity: .55 });
-    gsap.set(props.today, { z: 40 }); gsap.set(props.home, { z: 40, y: 900, opacity: 0 });
+    gsap.set(props.today, { z: 40 }); gsap.set(props.tasks, { z: 40, opacity: 0 }); gsap.set(props.home, { z: 40, y: 900, opacity: 0 });
     gsap.set(props.timer, { z: 150 }); gsap.set(props.list, { z: 95 }); gsap.set(props.note, { z: 190 });
     gsap.set(props.capture, { z: tall ? 60 : 210, y: -260, opacity: 0 }); gsap.set(props.doc, { z: 85, y: 1000, opacity: 0 }); gsap.set(props.eve, { z: 50, y: 300, opacity: 0 }); gsap.set(props.lines, { z: 6 });
     gsap.set(tilt, { autoAlpha: 1 });
@@ -402,65 +423,67 @@ if (story) {
       tl.fromTo(caps[n], { autoAlpha: 0, y: 34 }, { autoAlpha: 1, y: 0, duration: d * .24, ease: 'power2.out' }, b - d * .22);
     });
     const out = tall ? 470 : 0;
-    // dawn to morning: the desk wakes up, capture drops in from the top edge
+    // dawn to morning: the desk wakes up, the lines run from the tasks to their goals
     tl.to('#plate-night', { opacity: 0, duration: .7 }, .4).to('.skip-story', { autoAlpha: 1, duration: .2 }, .7)
-      .to(props.capture, { y: 0, opacity: 1, duration: .4, ease: 'power3.out' }, .95);
+      .fromTo('#threads path', { strokeDasharray: '0 2' }, { strokeDasharray: '1 2', duration: .4, stagger: .12, ease: 'none' }, .95);
     if (tall) tl.to([props.timer, props.list, props.note], { x: out, duration: .55, stagger: .05 }, .4);
+    // the same window on its Tasks page, and quick add drops in from the top edge
+    tl.to(props.tasks, { opacity: 1, duration: .1, ease: 'none' }, 2.5).set(props.today, { opacity: 0 }, 2.6)
+      .to(props.capture, { y: 0, opacity: 1, duration: .4, ease: 'power3.out' }, 2.6);
     // to the forenoon: timer and list come forward
-    tl.to(props.capture, { y: -260, opacity: 0, duration: .35, ease: 'power2.in' }, 2.45);
-    tl.to(props.timer, { x: 0, z: 190, duration: .7 }, 2.5).to(props.list, { x: 0, z: 130, duration: .7 }, 2.45);
-    if (tall) tl.to(props.today, { z: -160, opacity: .45, duration: .6 }, 2.5);
+    tl.to(props.capture, { y: -260, opacity: 0, duration: .35, ease: 'power2.in' }, 4.2);
+    tl.to(props.timer, { x: 0, z: 190, duration: .7 }, 4.25).to(props.list, { x: 0, z: 130, duration: .7 }, 4.2);
+    if (tall) tl.to(props.tasks, { z: -160, opacity: .45, duration: .6 }, 4.25);
     // noon: the report slides over the app
-    tl.to(props.doc, { y: 0, opacity: 1, duration: .6, ease: 'power3.out' }, 4.35).to(props.today, { opacity: 0, z: -80, duration: .3 }, 4.75)
-      .to([props.timer, props.list], { z: 120, duration: .6 }, 4.35).to(props.note, { x: 0, z: 150, duration: .5 }, 4.35)
-      .to('#sun-noon', { opacity: 1, duration: .5 }, 4.45);
+    tl.to(props.doc, { y: 0, opacity: 1, duration: .6, ease: 'power3.out' }, 6.1).to(props.tasks, { opacity: 0, z: -80, duration: .3 }, 6.5)
+      .to([props.timer, props.list], { z: 120, duration: .6 }, 6.1).to(props.note, { x: 0, z: 150, duration: .5 }, 6.1)
+      .to('#sun-noon', { opacity: 1, duration: .5 }, 6.2);
     // evening: the report leaves, the book opens
-    tl.to(props.doc, { y: 900, rotationX: -30, opacity: 0, duration: .5, ease: 'power2.in' }, 6.5).to('#sun-noon', { opacity: 0, duration: .5 }, 6.6)
-      .to('#plate-night', { opacity: 1, duration: .6 }, 6.75).to('.p-lines', { color: '#fff', duration: .3 }, 6.9)
-      .to(props.eve, { y: 0, opacity: 1, duration: .5, ease: 'power3.out' }, 6.95)
-      .fromTo('.stage .follows li', { x: tall ? 0 : 140, y: tall ? 50 : 0, opacity: 0 }, { x: 0, y: 0, opacity: 1, duration: .3, stagger: .08, ease: 'power3.out' }, 7.1)
-      .fromTo('.wires path', { strokeDasharray: '0 2', opacity: 0 }, { strokeDasharray: '1 2', opacity: 1, duration: .3, stagger: .08, ease: 'none' }, 7.25);
+    tl.to(props.doc, { y: 900, rotationX: -30, opacity: 0, duration: .5, ease: 'power2.in' }, 8.25).to('#sun-noon', { opacity: 0, duration: .5 }, 8.35)
+      .to('#plate-night', { opacity: 1, duration: .6 }, 8.5).to('.p-lines', { color: '#fff', duration: .3 }, 8.65)
+      .to(props.eve, { y: 0, opacity: 1, duration: .5, ease: 'power3.out' }, 8.7)
+      .fromTo('.stage .follows li', { x: tall ? 0 : 140, y: tall ? 50 : 0, opacity: 0 }, { x: 0, y: 0, opacity: 1, duration: .3, stagger: .08, ease: 'power3.out' }, 8.85)
+      .fromTo('.wires path', { strokeDasharray: '0 2', opacity: 0 }, { strokeDasharray: '1 2', opacity: 1, duration: .3, stagger: .08, ease: 'none' }, 9);
     // night: the app comes back on its Home page
-    tl.to(props.eve, { y: -420, z: 260, opacity: 0, duration: .45, ease: 'power2.in' }, 8.6)
-      .to(props.home, { y: 0, opacity: 1, duration: .6, ease: 'power3.out' }, 8.8)
-      .fromTo('#reveal', { clipPath: 'inset(-10% 100% -10% -2%)' }, { clipPath: 'inset(-10% -2% -10% -2%)', duration: .4, ease: 'none' }, 8.9)
-      .fromTo('#plot .dot', { scale: 0 }, { scale: 1, duration: .12, stagger: .07, ease: 'back.out(2)' }, 8.92)
-      .fromTo(live, { rise: 0 }, { rise: 1, duration: .3, ease: 'power2.inOut' }, 9.1);
-    // out: the desktop becomes Saturday's point
-    tl.to(tilt, { autoAlpha: 0, duration: .08, ease: 'none' }, 11.32);
-    tl.to('#ground', { y: H * .4, duration: .6 }, 10.6);
+    tl.to(props.eve, { y: -420, z: 260, opacity: 0, duration: .45, ease: 'power2.in' }, 10.35)
+      .to(props.home, { y: 0, opacity: 1, duration: .6, ease: 'power3.out' }, 10.55)
+      .fromTo('#rings .past .arc', { strokeDashoffset: 100 }, { strokeDashoffset: 0, duration: .25, stagger: .05, ease: 'power2.inOut' }, 10.6)
+      .fromTo(live, { rise: 0 }, { rise: 1, duration: .3, ease: 'power2.inOut' }, 10.85);
+    // out: the desktop shrinks into Saturday's ring
+    tl.to(tilt, { autoAlpha: 0, duration: .08, ease: 'none' }, 13.07);
+    tl.to('#ground', { y: H * .4, duration: .6 }, 12.35);
     tl.set({}, {}, T);
 
     ScrollTrigger.create({ animation: tl, trigger: '#day', start: 'top top', end: 'bottom bottom', scrub: .45 });
     tl.progress(at); update();
   }
 
-  const ACTS = [[2.3, 'plan'], [2.9, 'exercise'], [6.3, 'lab']];
+  const ACTS = [[1.7, 'plan'], [4.65, 'exercise'], [8.05, 'lab']];
   function update() {
     const t = tl.time();
     aimCam(); moving();
     /* What the story does, it does once. What the visitor touched stays as they left it. */
     ACTS.forEach(([when, k]) => { if (t >= when && !S.own[k]) S.ticks[k] = true; });
-    if (t > 3.3 && !S.own.study) S.elapsed = Math.max(S.elapsed, part(t, 3.35, 4.2) * SESSION);
-    if (t > 7.45 && !S.own.read) S.pages = Math.max(S.pages, Math.round(part(t, 7.5, 8.35) * 12));
+    if (t > 5.05 && !S.own.study) S.elapsed = Math.max(S.elapsed, part(t, 5.1, 5.95) * SESSION);
+    if (t > 9.2 && !S.own.read) S.pages = Math.max(S.pages, Math.round(part(t, 9.25, 10.1) * 12));
     if (!S.own.quick) {
-      const n = Math.round(part(t, 1.3, 1.85) * SAMPLE.length), typed = t >= 1.98;
+      const n = Math.round(part(t, 3.05, 3.6) * SAMPLE.length), typed = t >= 3.73;
       const v = typed ? '' : SAMPLE.slice(0, n);
       if (input.value !== v) { input.value = v; aim(); }
       if (typed && !update.task) update.task = addTask('Call the dentist', 1);
-      else if (t < 1.9 && update.task) { update.task.remove(); update.task = null; }
+      else if (t < 3.65 && update.task) { update.task.remove(); update.task = null; }
     }
-    const n = Math.round(part(t, 4.95, 6.3) * words.length);
+    const n = Math.round(part(t, 6.7, 8.05) * words.length);
     if (n !== update.words) { words.forEach((w, i) => { w.classList.toggle('w', i < n); w.classList.toggle('at', i === n - 1 && n < words.length); }); update.words = n; }
-    [['timer', 5.3], ['list', 5.55], ['note', 5.8]].forEach(([k, when]) => { const f = folds[k], past = t > when; if (!!f.past !== past) { f.past = past; f.fold(past); } });
+    [['timer', 7.05], ['list', 7.3], ['note', 7.55]].forEach(([k, when]) => { const f = folds[k], past = t > when; if (!!f.past !== past) { f.past = past; f.fold(past); } });
     drawToday();
-    if (t > 9.8 && t < 10.55) bits.follow();
-    bits.draw(part(t, 10.55, 11.35), part(t, 11.9, 12.8), part(t, 13.3, 14.1), part(t, 10.42, 10.52));
+    if (t > 11.55 && t < 12.3) bits.follow();
+    bits.draw(part(t, 12.3, 13.1), part(t, 13.65, 14.55), part(t, 15.05, 15.85), part(t, 12.17, 12.27));
 
     chapter = Object.keys(AT).reduce((c, n) => (t >= (AT[n][0] + (AT[c][1])) / 2 ? n : c), 'hero');
     if (chapter !== update.chapter) {
       update.chapter = chapter;
-      const on = { hero: ['today', 'timer', 'list', 'note', 'lines'], morning: ['today', 'capture', 'timer', 'list', 'note', 'lines'], forenoon: ['timer', 'list', 'note', 'lines'], noon: ['timer', 'list', 'note', 'doc', 'lines'], evening: ['eve', 'lines', 'timer', 'list', 'note'], night: ['home', 'lines', 'timer', 'list', 'note'] }[chapter] || [];
+      const on = { hero: ['today', 'timer', 'list', 'note', 'lines'], morning: ['today', 'timer', 'list', 'note', 'lines'], capture: ['tasks', 'capture', 'timer', 'list', 'note', 'lines'], forenoon: ['timer', 'list', 'note', 'lines'], noon: ['timer', 'list', 'note', 'doc', 'lines'], evening: ['eve', 'lines', 'timer', 'list', 'note'], night: ['home', 'lines', 'timer', 'list', 'note'] }[chapter] || [];
       for (const k in props) props[k].classList.toggle('off', !on.includes(k));
     }
     const h = hourAt(t), five = Math.round(h * 12) * 5;
@@ -470,7 +493,7 @@ if (story) {
   }
 
   /* With the keyboard, the story goes to the window that has the focus. */
-  const SEEN = { today: 2.4, capture: 1.25, timer: 4, list: 4, note: 5.1, lines: 6.4, doc: 6.4, eve: 8.5, home: 10.4 };
+  const SEEN = { today: 2.2, tasks: 4.1, capture: 3.05, timer: 5.75, list: 5.75, note: 6.85, lines: 8.15, doc: 8.15, eve: 10.25, home: 12.15 };
   const goTo = t => scrollTo({ top: $('#day').offsetTop + t / T * ($('#day').offsetHeight - stage.offsetHeight), behavior: 'instant' });
   let byKey = false;
   addEventListener('keydown', e => { byKey = e.key === 'Tab'; }, true); addEventListener('pointerdown', () => { byKey = false; }, true);
@@ -515,7 +538,7 @@ if (story) {
   // The same page without the story: the squares stand still, the line shows how far the page is read.
   bits = makeBits();
   $('#squares').append(canvas);
-  const still = () => { const w = canvas.clientWidth, t = w < 700, h = t ? w * 50 / 42 * 1.04 : w * 30 / 70 * 1.04; canvas.style.height = h + 'px'; bits.size(w, h, t); bits.draw(1, 1, 1, 1); };
+  const still = () => { const w = canvas.clientWidth, t = w < 700, h = t ? w * 50 / 42 * 1.04 : w * 30 / 70 * 1.04; canvas.style.height = h + 'px'; bits.size(w, h, t); bits.draw(1, 1, 1, 1); thread(); };
   document.fonts.ready.then(still); addEventListener('resize', still);
   words.forEach(w => w.classList.add('w'));
   S.elapsed = 0;
