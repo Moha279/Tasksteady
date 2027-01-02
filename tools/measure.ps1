@@ -127,7 +127,7 @@ try {
     # Starting it again opens the main window of the running one.
     Start-Process $exe -Wait
     $null = Get-AppWindow 'Tasksteady'
-    foreach ($tab in @('Home', 40), @('Tasks', 186), @('Focus', 253), @('Routines', 332), @('Goals', 411), @('Notes', 481), @('Settings', 950), @('Today', 118)) {
+    foreach ($tab in @('Home', 40), @('Tasks', 186), @('Focus', 253), @('Routines', 332), @('Goals', 411), @('Review', 481), @('Notes', 557), @('Settings', 950), @('Today', 118)) {
         Send-Click 'Tasksteady' $tab[1] 24
         Measure-App "Timer running, $($tab[0]) open" 25 1
         Save-Picture 'Tasksteady' $tab[0]

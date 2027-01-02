@@ -125,12 +125,8 @@ export component Review inherits VerticalLayout {
             Panel {
                 heading: "Notes";
                 vertical-stretch: 0;
-                // Each week has its own boxes, so Ctrl+Z cannot bring back the text of another week.
-                for week in [Data.review-week]: VerticalLayout {
-                    spacing: 6px;
-                    NoteBox { question: "What worked?"; text <=> Data.review-worked; edited => { Act.review-typed(week, Data.review-worked, Data.review-change); } }
-                    NoteBox { question: "What will you change?"; text <=> Data.review-change; edited => { Act.review-typed(week, Data.review-worked, Data.review-change); } }
-                }
+                NoteBox { question: "What worked?"; text <=> Data.review-worked; edited => { Act.review-typed(Data.review-week, Data.review-worked, Data.review-change); } }
+                NoteBox { question: "What will you change?"; text <=> Data.review-change; edited => { Act.review-typed(Data.review-week, Data.review-worked, Data.review-change); } }
             }
             Panel {
                 heading: "Weekly goals";
