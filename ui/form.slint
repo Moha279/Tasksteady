@@ -135,13 +135,18 @@ export component FormDialog inherits Rectangle {
                         }
                     }
                 }
-                if Form.kind == FormKind.routine: Question {
-                    text: "Track by";
-                    Options { options: ["Checkbox", "Minutes", "Pages"]; picked <=> Form.measure; }
-                }
-                if Form.kind == FormKind.routine && Form.measure > 0: Question {
-                    text: Form.measure == 1 ? "Minutes per day" : "Pages per day";
-                    Field { label: parent.text; text <=> Form.amount; kind: number; accepted => { Form.save(); } }
+                // Side by side, so that the longest form fits a window of 600 px.
+                if Form.kind == FormKind.routine: HorizontalLayout {
+                    spacing: 14px;
+                    Question {
+                        text: "Track by";
+                        Options { options: ["Checkbox", "Minutes", "Pages"]; picked <=> Form.measure; }
+                    }
+                    if Form.measure > 0: Question {
+                        horizontal-stretch: 1;
+                        text: Form.measure == 1 ? "Minutes per day" : "Pages per day";
+                        Field { label: parent.text; text <=> Form.amount; kind: number; accepted => { Form.save(); } }
+                    }
                 }
                 if Form.kind == FormKind.routine && Form.measure == 1: Question {
                     text: "Also count focus time from this list";

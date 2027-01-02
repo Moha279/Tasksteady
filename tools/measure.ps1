@@ -131,6 +131,12 @@ try {
         Send-Click 'Tasksteady' $tab[1] 24
         Measure-App "Timer running, $($tab[0]) open" 25 1
         Save-Picture 'Tasksteady' $tab[0]
+        # Tasks opens with the priorities. The list below them is the long one.
+        if ($tab[0] -eq 'Tasks') {
+            Send-Click 'Tasksteady' 120 118
+            Measure-App 'Timer running, Inbox open' 25 1
+            Save-Picture 'Tasksteady' 'Inbox'
+        }
         if ($Online -and $tab[0] -eq 'Settings') {
             Send-Click 'Tasksteady' 100 165
             Send-Click 'Tasksteady' 940 137
