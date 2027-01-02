@@ -183,7 +183,7 @@ mod tests {
     }
 
     fn session(db: &Db, routine: i64, minutes: u32, day: Day) {
-        let target = Target { source: Source::Routine(routine), list_id: None, title: "s".into() };
+        let target = Target { source: Source::Routine(routine), list_id: None, goal_id: None, title: "s".into() };
         focus::save(db, &Session { row: None, target, started: 0, ended: 0, seconds: minutes * 60, note: String::new() }, day).unwrap();
     }
 

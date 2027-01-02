@@ -50,7 +50,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let at = |hour| day.and_time(NaiveTime::from_hms_opt(hour, 5, 0).unwrap()).and_local_timezone(Local).earliest();
         let focus = |hour, source, list_id, title: &str, minutes: u32| {
             let started = at(hour).map_or(0, |t| t.timestamp());
-            let target = Target { source, list_id, title: title.into() };
+            let target = Target { source, list_id, goal_id: None, title: title.into() };
             let ended = started + i64::from(minutes) * 60;
             focus::save(&db, &Session { row: None, target, started, ended, seconds: minutes * 60, note: String::new() }, day)
         };

@@ -7,7 +7,7 @@ use crate::{BookRow, CheckRow, CopyRow, GoalRow, ListRow, NoteRow, PinRow, Quart
 use chrono::{Datelike, Days};
 use tasksteady::day::{Day, Quarter};
 use tasksteady::db::Db;
-use tasksteady::focus::{self, Phase, Rest, Target};
+use tasksteady::focus::{self, Phase, Rest, Source, Target};
 use tasksteady::reading::{Logged, NewBook};
 use tasksteady::routines::{Kind, Part, Routine};
 use tasksteady::tasks::{Task, TaskInput, clean_title};
@@ -738,7 +738,13 @@ impl App {
                     due: form.get_has_due().then(|| view::from_date(form.get_due())),
                     goal_id: chosen(&choices.goals, form.get_goal()),
                 };
-                if id == 0 { tasks::add(db, &task).map(|_| ())? } else { tasks::update(db, id, &task)? }
+                if id == 0 {
+                    tasks::add(db, &task)?;
+                } else {
+                    let before = tasks::get(db, id)?.and_then(|t| t.goal_id);
+                    tasks::update(db, id, &task)?;
+                    self.first_goal(Source::Task(id), before, task.goal_id)?;
+                }
             }
             FormKind::Routine => {
                 let weekdays = form.get_days().iter().enumerate().fold(0, |bits, (i, on)| bits | (on as u8) << i);
@@ -757,7 +763,13 @@ impl App {
                 };
                 let part = [Part::Morning, Part::Day, Part::Evening][form.get_part() as usize];
                 let r = Routine { id, title, part, kind, weekdays, goal_id: chosen(&choices.goals, form.get_goal()), stopped: false };
-                if id == 0 { routines::add(db, &r, today).map(|_| ())? } else { routines::update(db, &r, today)? }
+                if id == 0 {
+                    routines::add(db, &r, today)?;
+                } else {
+                    let before = routines::get(db, id)?.goal_id;
+                    routines::update(db, &r, today)?;
+                    self.first_goal(Source::Routine(id), before, r.goal_id)?;
+                }
             }
             FormKind::Book => {
                 let Some(total) = number(&form.get_total()).filter(|n| *n > 0) else {
@@ -806,6 +818,17 @@ impl App {
             FormKind::LogPages => {}
         }
         Ok(message)
+    }
+
+    /// The first goal of a task or routine also gets the focus time from before, and the session on the clock.
+    fn first_goal(&self, source: Source, before: Option<i64>, now: Option<i64>) -> rusqlite::Result<()> {
+        let (None, Some(goal)) = (before, now) else { return Ok(()) };
+        goals::claim(&self.db, source, goal)?;
+        let mut timer = self.timer.borrow_mut();
+        if let Some(t) = timer.target().filter(|t| t.source == source && t.goal_id.is_none()).cloned() {
+            timer.set_target(Target { goal_id: Some(goal), ..t });
+        }
+        Ok(())
     }
 
     fn delete_form(self: &Rc<Self>) {
@@ -875,6 +898,20 @@ impl Main {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_first_goal_reaches_the_running_timer() {
+        let app = crate::ui_tests::headless_app("first-goal");
+        let goal = goals::add(&app.db, "Run a half marathon", Quarter { year: 2027, q: 1 }, None).unwrap();
+        let task = TaskInput { title: "Buy running shoes".into(), quadrant: 2, list_id: None, due: None, goal_id: None };
+        let id = tasks::add(&app.db, &task).unwrap();
+        app.focus_task(id);
+        app.open_main();
+        app.open_form(FormKind::Task, id, 0);
+        Form::get(&app.main.borrow().as_ref().unwrap().window).set_goal(1);
+        app.save_form();
+        assert_eq!(app.timer.borrow().target().unwrap().goal_id, Some(goal));
+    }
 
     #[test]
     fn goals_move_on_to_the_new_year() {
