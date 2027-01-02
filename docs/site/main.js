@@ -172,11 +172,11 @@ tab.addEventListener('click', () => setCard(!open));
 $('#dock-close').addEventListener('click', () => setCard(false, true));
 addEventListener('keydown', e => { if (e.key === 'Escape' && open) setCard(false, true); });
 
-/* ---------- 2,100 squares: the week line, then 3.9 MB, then the memory of a PC ---------- */
+/* ---------- 2,016 squares: the week line, then 4.0 MB, then the memory of a PC ---------- */
 const canvas = $('#bits'), ctx = canvas.getContext('2d');
 let bits = null;
 function makeBits() {
-  const N = 2100, WEEK = [100, 75, 100, 50, 75], rnd = Float32Array.from({ length: N * 2 }, (_, i) => { const s = Math.sin(i * 127.1 + 11.7) * 43758.5453; return s - Math.floor(s); });
+  const N = 2016, WEEK = [100, 75, 100, 50, 75], rnd = Float32Array.from({ length: N * 2 }, (_, i) => { const s = Math.sin(i * 127.1 + 11.7) * 43758.5453; return s - Math.floor(s); });
   let W = 0, H = 0, tall = false, dpr = 1, week, digits, grid, chart = null, line, cell, unit;
   const byX = pts => pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   /* N points along a line through the days. */
@@ -194,8 +194,8 @@ function makeBits() {
   function type() {
     const w = 900, h = 330, c = document.createElement('canvas'), x = c.getContext('2d', { willReadFrequently: true });
     c.width = w; c.height = h; x.font = '800 340px "Sofia Condensed",sans-serif';
-    const size = 340 * Math.min(1, 860 / x.measureText('3.9 MB').width);
-    x.font = `800 ${size}px "Sofia Condensed",sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('3.9 MB', w / 2, h / 2);
+    const size = 340 * Math.min(1, 860 / x.measureText('4.0 MB').width);
+    x.font = `800 ${size}px "Sofia Condensed",sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('4.0 MB', w / 2, h / 2);
     const px = x.getImageData(0, 0, w, h).data, scan = s => { const o = []; for (let b = s / 2; b < h; b += s) for (let a = s / 2; a < w; a += s) if (px[((b | 0) * w + (a | 0)) * 4 + 3] > 127) o.push([a, b]); return o; };
     let lo = 3, hi = 14;   // the smallest lattice that needs no more than N squares
     for (let i = 0; i < 16; i++) { const m = (lo + hi) / 2; if (scan(m).length > N) lo = m; else hi = m; }
@@ -215,7 +215,7 @@ function makeBits() {
       W = w; H = h; tall = t; unit = Math.min(w / (t ? 390 : 1440), h / (t ? 844 : 900));
       dpr = Math.min(devicePixelRatio, 1.5); canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
       self.measure(); digits = type();
-      const cols = t ? 42 : 70, rows = N / cols, top = H * (story ? (t ? .3 : .27) : .02), room = H * (story ? (t ? .64 : .64) : .96);
+      const cols = t ? 42 : 72, rows = N / cols, top = H * (story ? (t ? .3 : .27) : .02), room = H * (story ? (t ? .64 : .64) : .96);
       cell = Math.min(W * (story ? (t ? .92 : .84) : 1) / cols, room / rows);
       grid = byX(Array.from({ length: N }, (_, i) => [W / 2 + (i % cols - (cols - 1) / 2) * cell, top + (Math.floor(i / cols) + .5) * cell]));
       self.one = Math.floor(cols * .62) * rows + Math.floor(rows / 2);
@@ -557,7 +557,7 @@ deck.addEventListener('touchstart', e => { swipe = e.touches[0].clientX; }, { pa
 deck.addEventListener('touchend', e => { const d = e.changedTouches[0].clientX - swipe; if (Math.abs(d) > 40) pick(current - Math.sign(d)); }, { passive: true });
 pick(0);
 
-/* ---------- seven daily copies ---------- */
+/* ---------- seven daily backups ---------- */
 const copies = $('#copies');
 let day = new Date(Date.UTC(2027, 0, 11));
 if (!calm) gsap.from('#copies li', { y: 0, ease: 'none', scrollTrigger: { trigger: '.files', start: 'top 80%', end: 'top 30%', scrub: .4 } });
@@ -572,7 +572,7 @@ $('#next-day').addEventListener('click', () => {
   items.forEach((el, i) => gsap.to(el, { y: (i + 1) * 55, duration: time(.4), overwrite: true }));
   // Fast clicks can leave older rows on their way out, so count what stays.
   [...copies.children].slice(7).forEach(el => { el.setAttribute('aria-hidden', true); gsap.to(el, { opacity: 0, duration: time(.35), onComplete: () => el.remove() }); });
-  $('#day-say').textContent = `New copy ${li.textContent}. The oldest, ${old.textContent}, is gone.`;
+  $('#day-say').textContent = `New backup ${li.textContent}. The oldest, ${old.textContent}, is gone.`;
 });
 
 /* ---------- the closing scene: the first shot again, one day later ---------- */
