@@ -70,7 +70,7 @@ impl App {
         } else if now {
             "No open goals for this quarter.".into()
         } else {
-            "No progress on goals in this week.".into()
+            "No progress on goals that week.".into()
         });
         sync(&main.review_progress, moved);
         sync(&main.review_still, still.iter().map(|g| row(g, String::new())).collect());

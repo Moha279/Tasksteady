@@ -184,6 +184,8 @@ mod tests {
         db.conn.execute("UPDATE routine_day SET amount = 59 WHERE routine_id = ?1", [minutes]).unwrap();
         done_task(&db, Some(exam), feb(14));
         done_task(&db, Some(exam), feb(15));
+        let trashed = done_task(&db, Some(exam), feb(9));
+        tasks::delete(&db, trashed, feb(9)).unwrap();
         focused(&db, Some(exam), 200, feb(10));
         focused(&db, Some(exam), 60, feb(11));
         reading::log_pages(&db, book, 38, feb(12)).unwrap();

@@ -1,7 +1,7 @@
 import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme, Icons } from "theme.slint";
 import { Data, Act, CheckRow, FormKind, GoalRow, QuarterRow } from "data.slint";
-import { Keyboard, Label, Small, Panel, Nothing, Divider, Button, IconButton, LinkButton, CheckBox, Icon, Name, NameButton, ProgressLine, HeadMark } from "parts.slint";
+import { Keyboard, Label, Small, Panel, Nothing, Divider, Button, IconButton, LinkButton, CheckBox, Icon, NameButton, ProgressLine, HeadMark } from "parts.slint";
 
 // One picture per quarter: a square per day, Monday on top. A click or the arrow keys pick a day.
 component DaySquares inherits Rectangle {
@@ -52,9 +52,8 @@ export component WeekGoalLine inherits VerticalLayout {
         spacing: 7px;
         cross-axis-alignment: center;
         if root.past: Icon { commands: Icons.check; }
-        if root.past: Name { text: root.goal.title; }
         if !root.past: CheckBox { checked: root.goal.done; label: root.goal.title; clicked => { Act.finish-week-goal(root.goal.id, !root.goal.done); } }
-        if !root.past: NameButton { text: root.goal.title; done: root.goal.done; clicked => { Act.edit(FormKind.week-goal, root.goal.id); } }
+        NameButton { text: root.goal.title; done: root.goal.done && !root.past; clicked => { Act.edit(FormKind.week-goal, root.goal.id); } }
     }
 }
 
