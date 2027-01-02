@@ -628,7 +628,7 @@ pub fn figures(db: &Db, all: &[DayScore], week_minutes: u32, today: Day) -> Resu
     Ok(vec![
         figure(format!("{run} day{} in a row", if run == 1 { "" } else { "s" }), format!("half the plan or more. Best: {best}")),
         figure(time_text(week_minutes), "focus this week".into()),
-        figure(time_text(subjects::minutes_between(db, first, today)?), today.format("focus in %B").to_string()),
+        figure(time_text(subjects::minutes_between(db, None, first, today)?), today.format("focus in %B").to_string()),
         if goals.is_empty() {
             figure("0".into(), "No goals for this week yet".into())
         } else {

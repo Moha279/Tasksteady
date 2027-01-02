@@ -159,6 +159,12 @@ pub fn change_book(db: &Db, id: i64, title: &str, total: u32, page: u32, today: 
         tx.execute("DELETE FROM book_finish WHERE title = ?1 AND day = ?2", params![title, day])?;
         tx.execute("UPDATE book SET finished_day = NULL WHERE id = ?1", [id])?;
         tx.execute("UPDATE routine SET stopped = 0 WHERE book_id = ?1", [id])?;
+        tx.execute("UPDATE goal SET done_day = NULL WHERE book_id = ?1 AND done_day = ?2", params![id, day])?;
+        tx.execute(
+            "UPDATE routine_day SET target = (SELECT target FROM routine WHERE id = routine_id)
+             WHERE day = ?2 AND routine_id IN (SELECT id FROM routine WHERE book_id = ?1)",
+            params![id, today],
+        )?;
     }
     let finished = move_to(db, id, page, today)?;
     tx.commit()?;
@@ -185,9 +191,14 @@ fn move_to(db: &Db, id: i64, page: u32, today: Day) -> Result<bool> {
     }
     db.conn.execute("UPDATE book SET finished_day = ?2 WHERE id = ?1", params![id, today])?;
     db.conn.execute("INSERT INTO book_finish(title, day) SELECT title, ?2 FROM book WHERE id = ?1", params![id, today])?;
+    // Without a page read today, the book is over and there is nothing left to do.
+    db.conn.execute(
+        "DELETE FROM routine_day WHERE day = ?2 AND amount = 0 AND routine_id IN (SELECT id FROM routine WHERE book_id = ?1)",
+        params![id, today],
+    )?;
     // Fewer pages than the daily target were left, so reading them all keeps the day.
     db.conn.execute(
-        "UPDATE routine_day SET target = MAX(1, MIN(target, amount))
+        "UPDATE routine_day SET target = MIN(target, amount)
          WHERE day = ?2 AND routine_id IN (SELECT id FROM routine WHERE book_id = ?1)",
         params![id, today],
     )?;
@@ -351,6 +362,74 @@ mod tests {
         assert_eq!((finishes(), page(&db, id)), (0, 590), "a lower page takes the finish back");
         ensure_day(&db, feb(13)).unwrap();
         assert_eq!(due_on(&db, feb(13)).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn opening_a_finished_book_again_takes_back_its_goal_and_todays_target() {
+        let db = open_memory();
+        let id = add_book(&db, &book("Walden", 604, 601, Some(5)), feb(11)).unwrap();
+        let goal = goals::add(&db, "Finish Walden", Quarter::of(feb(11)), Some(id)).unwrap();
+        log_pages(&db, id, 3, feb(11)).unwrap();
+        assert_eq!(goals::get(&db, goal).unwrap().done_day, Some(feb(11)));
+        change_book(&db, id, "Walden", 650, 604, feb(11)).unwrap();
+        assert_eq!(goals::get(&db, goal).unwrap().done_day, None);
+        let today = due_on(&db, feb(11)).unwrap().remove(0);
+        assert_eq!((today.amount, today.target), (3, 5));
+    }
+
+    #[test]
+    fn a_goal_reached_before_the_book_was_finished_stays_reached() {
+        let db = open_memory();
+        let id = add_book(&db, &book("Walden", 604, 601, Some(5)), feb(11)).unwrap();
+        let goal = goals::add(&db, "Read half", Quarter::of(feb(11)), Some(id)).unwrap();
+        goals::set_done(&db, goal, Some(feb(9))).unwrap();
+        log_pages(&db, id, 3, feb(11)).unwrap();
+        change_book(&db, id, "Walden", 650, 604, feb(11)).unwrap();
+        assert_eq!(goals::get(&db, goal).unwrap().done_day, Some(feb(9)));
+    }
+
+    #[test]
+    fn a_book_that_ends_without_reading_leaves_nothing_to_do() {
+        let db = open_memory();
+        let id = add_book(&db, &book("Walden", 300, 200, Some(5)), feb(11)).unwrap();
+        assert!(change_book(&db, id, "Walden", 200, 200, feb(11)).unwrap().finished);
+        assert!(due_on(&db, feb(11)).unwrap().is_empty());
+    }
+
+    fn read_daily(id: i64, title: &str, book: i64) -> Routine {
+        let kind = Kind::Pages { target: 5, book_id: Some(book) };
+        Routine { id, title: title.into(), part: Part::Evening, kind, weekdays: EVERY_DAY, goal_id: None, stopped: false }
+    }
+
+    #[test]
+    fn a_stopped_routine_goes_on_with_another_book_or_measure() {
+        let db = open_memory();
+        let id = add_book(&db, &book("Walden", 604, 601, Some(5)), feb(8)).unwrap();
+        let next = add_book(&db, &book("Meditations", 296, 0, None), feb(8)).unwrap();
+        let routine = due_on(&db, feb(8)).unwrap()[0].routine.id;
+        for change in [read_daily(routine, "Read", next), Routine { kind: Kind::Tick, ..read_daily(routine, "Read", next) }] {
+            db.conn.execute("UPDATE routine SET book_id = ?1, kind = 'pages', stopped = 0", [id]).unwrap();
+            db.conn.execute("UPDATE book SET page = 601, finished_day = NULL WHERE id = ?1", [id]).unwrap();
+            log_pages(&db, id, 3, feb(8)).unwrap();
+            ensure_day(&db, feb(9)).unwrap();
+            assert!(routines::get(&db, routine).unwrap().stopped);
+            routines::update(&db, &change, feb(9)).unwrap();
+            assert!(!routines::get(&db, routine).unwrap().stopped);
+            assert_eq!(due_on(&db, feb(9)).unwrap().len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_new_name_keeps_the_day_the_book_was_finished() {
+        let db = open_memory();
+        let id = add_book(&db, &book("Walden", 604, 601, Some(5)), feb(11)).unwrap();
+        log_pages(&db, id, 3, feb(11)).unwrap();
+        let routine = due_on(&db, feb(11)).unwrap()[0].routine.id;
+        routines::update(&db, &read_daily(routine, "Read in bed", id), feb(11)).unwrap();
+        let today = due_on(&db, feb(11)).unwrap().remove(0);
+        assert_eq!((today.routine.title.as_str(), today.done), ("Read in bed", true));
+        ensure_day(&db, feb(12)).unwrap();
+        assert!(due_on(&db, feb(12)).unwrap().is_empty(), "the book is still finished");
     }
 
     /// Everything that logging pages can change.

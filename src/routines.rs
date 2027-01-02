@@ -127,7 +127,8 @@ pub fn add(db: &Db, r: &Routine, today: Day) -> Result<i64> {
     Ok(id)
 }
 
-/// Changes the routine from today on. Past days keep the target they had.
+/// Changes the routine from today on. Past days keep the target they had. Whether it is stopped follows from the
+/// book, not from `r.stopped`: with another book or another measure it goes on.
 pub fn update(db: &Db, r: &Routine, today: Day) -> Result<()> {
     r.check()?;
     let (kind, target, list, book) = r.stored();
@@ -139,17 +140,22 @@ pub fn update(db: &Db, r: &Routine, today: Day) -> Result<()> {
         params![r.id, today, kind],
     )?;
     tx.execute(
-        "UPDATE routine SET title = ?2, part = ?3, kind = ?4, target = ?5, weekdays = ?6, list_id = ?7, book_id = ?8, goal_id = ?9
+        "UPDATE routine SET title = ?2, part = ?3, kind = ?4, target = ?5, weekdays = ?6, list_id = ?7, book_id = ?8, goal_id = ?9,
+             stopped = EXISTS(SELECT 1 FROM book WHERE id = ?8 AND finished_day IS NOT NULL)
          WHERE id = ?1",
         params![r.id, r.title, r.part.name(), kind, target, r.weekdays, list, book, r.goal_id],
     )?;
-    if r.scheduled(today) {
-        tx.execute(
-            "UPDATE routine_day SET target = ?3 WHERE routine_id = ?1 AND day = ?2",
-            params![r.id, today, target],
-        )?;
-    } else {
-        tx.execute("DELETE FROM routine_day WHERE routine_id = ?1 AND day = ?2", params![r.id, today])?;
+    let stopped = tx.query_row("SELECT stopped FROM routine WHERE id = ?1", [r.id], |row| row.get(0))?;
+    // While it is stopped, today may be the day its book was finished, and that stays done.
+    if !stopped {
+        if (Routine { stopped, ..r.clone() }).scheduled(today) {
+            tx.execute(
+                "UPDATE routine_day SET target = ?3 WHERE routine_id = ?1 AND day = ?2",
+                params![r.id, today, target],
+            )?;
+        } else {
+            tx.execute("DELETE FROM routine_day WHERE routine_id = ?1 AND day = ?2", params![r.id, today])?;
+        }
     }
     ensure_day(db, today)?;
     tx.commit()
