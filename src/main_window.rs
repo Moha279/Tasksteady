@@ -6,6 +6,7 @@ use crate::{Act, Data, Date, Form, FormKind, MainWindow, view, win};
 use crate::{BookRow, CheckRow, CopyRow, GoalRow, ListRow, NoteRow, PinRow, QuarterRow, RoutineRow, SessionRow, SubjectRow, TaskRow, WeekLine};
 use chrono::{Datelike, Days};
 use tasksteady::day::{Day, Quarter};
+use tasksteady::db::Db;
 use tasksteady::focus::{self, Phase, Rest, Target};
 use tasksteady::reading::{Logged, NewBook};
 use tasksteady::routines::{Kind, Part, Routine};
@@ -125,6 +126,20 @@ fn number(text: &str) -> Option<u32> {
 
 fn position(ids: &[Option<i64>], id: Option<i64>) -> i32 {
     ids.iter().position(|i| *i == id).unwrap_or(0) as i32
+}
+
+/// Fills the goals of the form. A finished goal stays in the list of what belongs to it.
+fn offer_goals(db: &Db, form: &Form, chosen: Option<i64>) -> rusqlite::Result<Vec<Option<i64>>> {
+    let mut open = goals::open_goals(db)?;
+    if let Some(goal) = chosen
+        && open.iter().all(|g| g.id != goal)
+    {
+        open.push(goals::get(db, goal)?);
+    }
+    form.set_goals(texts(["None"].into_iter().chain(open.iter().map(|g| g.title.as_str()))));
+    let ids: Vec<_> = [None].into_iter().chain(open.iter().map(|g| Some(g.id))).collect();
+    form.set_goal(position(&ids, chosen));
+    Ok(ids)
 }
 
 fn check_book_pages(id: i64, page: u32, total: u32) -> Option<&'static str> {
@@ -580,22 +595,13 @@ impl App {
                 form.set_lists(texts(["Inbox"].into_iter().chain(own.iter().map(|l| l.1.as_str()))));
                 choices.lists = [None].into_iter().chain(own.iter().map(|l| Some(l.0))).collect();
                 form.set_list(position(&choices.lists, t.list_id));
-                let mut open = goals::open_goals(db)?;
-                // A finished goal stays in the list of the task that belongs to it.
-                if let Some(goal) = t.goal_id
-                    && open.iter().all(|g| g.id != goal)
-                {
-                    open.push(goals::get(db, goal)?);
-                }
-                form.set_goals(texts(["None"].into_iter().chain(open.iter().map(|g| g.title.as_str()))));
-                choices.goals = [None].into_iter().chain(open.iter().map(|g| Some(g.id))).collect();
-                form.set_goal(position(&choices.goals, t.goal_id));
+                choices.goals = offer_goals(db, &form, t.goal_id)?;
                 self.set_due_in(&form, t.due);
             }
             FormKind::Routine => {
                 let r = if id == 0 {
                     let (part, kind) = (Part::Morning, Kind::Tick);
-                    Routine { id, title: String::new(), part, kind, weekdays: routines::EVERY_DAY, stopped: false }
+                    Routine { id, title: String::new(), part, kind, weekdays: routines::EVERY_DAY, goal_id: None, stopped: false }
                 } else {
                     routines::get(db, id)?
                 };
@@ -607,6 +613,7 @@ impl App {
                     Kind::Minutes { target, list_id } => (1, Some(target), list_id, None),
                     Kind::Pages { target, book_id } => (2, Some(target), None, book_id),
                 };
+                choices.goals = offer_goals(db, &form, r.goal_id)?;
                 form.set_measure(measure);
                 form.set_amount(amount.map(|n| n.to_string()).unwrap_or_default().into());
                 form.set_lists(texts(["No list"].into_iter().chain(own.iter().map(|l| l.1.as_str()))));
@@ -749,7 +756,7 @@ impl App {
                     },
                 };
                 let part = [Part::Morning, Part::Day, Part::Evening][form.get_part() as usize];
-                let r = Routine { id, title, part, kind, weekdays, stopped: false };
+                let r = Routine { id, title, part, kind, weekdays, goal_id: chosen(&choices.goals, form.get_goal()), stopped: false };
                 if id == 0 { routines::add(db, &r, today).map(|_| ())? } else { routines::update(db, &r, today)? }
             }
             FormKind::Book => {
@@ -776,13 +783,18 @@ impl App {
             }
             FormKind::Goal => {
                 let book = chosen(&choices.books, form.get_book());
-                if id != 0 {
+                let (goal, before) = if id != 0 {
+                    let before = goals::get(db, id)?.book_id;
                     goals::update(db, id, &title, book)?;
+                    (id, before)
                 } else {
                     let Some(q) = choices.quarters.get(form.get_quarter() as usize) else {
                         return say("This year is over.");
                     };
-                    goals::add(db, &title, *q, book)?;
+                    (goals::add(db, &title, *q, book)?, None)
+                };
+                if let Some(book) = book.filter(|_| book != before) {
+                    goals::link_book(db, goal, book)?;
                 }
             }
             FormKind::WeekGoal if id != 0 => goals::rename_week(db, id, &title)?,

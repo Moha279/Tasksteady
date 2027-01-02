@@ -31,12 +31,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("Study", Part::Day, Kind::Minutes { target: 60, list_id: Some(math) }, EVERY_DAY),
         ("Read Walden", Part::Evening, Kind::Pages { target: 5, book_id: Some(walden) }, EVERY_DAY),
     ] {
-        routines::add(&db, &Routine { id: 0, title: title.into(), part, kind, weekdays, stopped: false }, start)?;
+        routines::add(&db, &Routine { id: 0, title: title.into(), part, kind, weekdays, goal_id: None, stopped: false }, start)?;
     }
     if large {
         for n in 0..6 {
             let title = format!("Routine number {n}");
-            let r = Routine { id: 0, title, part: Part::Day, kind: Kind::Tick, weekdays: EVERY_DAY, stopped: false };
+            let r = Routine { id: 0, title, part: Part::Day, kind: Kind::Tick, weekdays: EVERY_DAY, goal_id: None, stopped: false };
             routines::add(&db, &r, start)?;
         }
         for n in 0..3 {
@@ -72,7 +72,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let q = Quarter::of(today);
     let race = goals::add(&db, "Run a half marathon", q, None)?;
     let site = goals::add(&db, "Portfolio website is online", q, None)?;
-    goals::add(&db, "Finish Walden", q, Some(walden))?;
+    let read = goals::add(&db, "Finish Walden", q, Some(walden))?;
+    for (id, goal) in [(2, race), (4, read)] {
+        routines::update(&db, &Routine { goal_id: Some(goal), ..routines::get(&db, id)? }, today)?;
+    }
     goals::add(&db, "Learn to play the piano", Quarter { q: 0, ..q }, None)?;
     for title in ["Run three times", "Finish the project page", "Repeat chapter 3", "Call grandma"] {
         goals::add_week(&db, title)?;

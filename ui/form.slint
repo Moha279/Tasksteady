@@ -111,7 +111,6 @@ export component FormDialog inherits Rectangle {
                     text: "Goal";
                     Select { what: "Goal"; options: Form.goals; picked <=> Form.goal; }
                 }
-
                 if Form.kind == FormKind.routine: Question {
                     text: "Time of day";
                     Options { options: ["Morning", "Day", "Evening"]; picked <=> Form.part; }
@@ -151,6 +150,10 @@ export component FormDialog inherits Rectangle {
                 if (Form.kind == FormKind.routine && Form.measure == 2) || Form.kind == FormKind.goal: Question {
                     text: Form.kind == FormKind.goal ? "Track by" : "Book";
                     Select { what: "Book"; options: Form.books; picked <=> Form.book; }
+                }
+                if Form.kind == FormKind.routine: Question {
+                    text: "Goal";
+                    Select { what: "Goal"; options: Form.goals; picked <=> Form.goal; }
                 }
 
                 if Form.kind == FormKind.book: Question {

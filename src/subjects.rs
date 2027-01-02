@@ -75,7 +75,7 @@ mod tests {
 
     fn study(db: &Db, title: &str, list_id: Option<i64>) -> i64 {
         let kind = Kind::Minutes { target: 60, list_id };
-        let r = Routine { id: 0, title: title.into(), part: Part::Day, kind, weekdays: EVERY_DAY, stopped: false };
+        let r = Routine { id: 0, title: title.into(), part: Part::Day, kind, weekdays: EVERY_DAY, goal_id: None, stopped: false };
         routines::add(db, &r, feb(11)).unwrap()
     }
 

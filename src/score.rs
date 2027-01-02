@@ -174,7 +174,7 @@ mod tests {
     }
 
     fn routine(db: &Db, kind: Kind, weekdays: u8, day: Day) -> i64 {
-        let r = Routine { id: 0, title: "r".into(), part: Part::Morning, kind, weekdays, stopped: false };
+        let r = Routine { id: 0, title: "r".into(), part: Part::Morning, kind, weekdays, goal_id: None, stopped: false };
         routines::add(db, &r, day).unwrap()
     }
 

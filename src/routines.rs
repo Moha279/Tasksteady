@@ -37,6 +37,7 @@ pub struct Routine {
     pub part: Part,
     pub kind: Kind,
     pub weekdays: u8,
+    pub goal_id: Option<i64>,
     pub stopped: bool,
 }
 
@@ -90,7 +91,7 @@ pub struct WeekRow {
     pub marks: [Mark; 7],
 }
 
-const COLUMNS: &str = "r.id, r.title, r.part, r.kind, r.target, r.list_id, r.book_id, r.weekdays, r.stopped";
+const COLUMNS: &str = "r.id, r.title, r.part, r.kind, r.target, r.list_id, r.book_id, r.weekdays, r.stopped, r.goal_id";
 const ORDER: &str = "ORDER BY CASE r.part WHEN 'morning' THEN 0 WHEN 'day' THEN 1 ELSE 2 END, r.id";
 
 fn read(r: &Row) -> Result<Routine> {
@@ -110,6 +111,7 @@ fn read(r: &Row) -> Result<Routine> {
         },
         weekdays: r.get(7)?,
         stopped: r.get(8)?,
+        goal_id: r.get(9)?,
     })
 }
 
@@ -117,8 +119,8 @@ pub fn add(db: &Db, r: &Routine, today: Day) -> Result<i64> {
     r.check()?;
     let (kind, target, list, book) = r.stored();
     db.conn.execute(
-        "INSERT INTO routine(title, part, kind, target, weekdays, list_id, book_id) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![r.title, r.part.name(), kind, target, r.weekdays, list, book],
+        "INSERT INTO routine(title, part, kind, target, weekdays, list_id, book_id, goal_id) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![r.title, r.part.name(), kind, target, r.weekdays, list, book, r.goal_id],
     )?;
     let id = db.conn.last_insert_rowid();
     ensure_day(db, today)?;
@@ -137,9 +139,9 @@ pub fn update(db: &Db, r: &Routine, today: Day) -> Result<()> {
         params![r.id, today, kind],
     )?;
     tx.execute(
-        "UPDATE routine SET title = ?2, part = ?3, kind = ?4, target = ?5, weekdays = ?6, list_id = ?7, book_id = ?8
+        "UPDATE routine SET title = ?2, part = ?3, kind = ?4, target = ?5, weekdays = ?6, list_id = ?7, book_id = ?8, goal_id = ?9
          WHERE id = ?1",
-        params![r.id, r.title, r.part.name(), kind, target, r.weekdays, list, book],
+        params![r.id, r.title, r.part.name(), kind, target, r.weekdays, list, book, r.goal_id],
     )?;
     if r.scheduled(today) {
         tx.execute(
@@ -179,7 +181,7 @@ pub fn due_on(db: &Db, day: Day) -> Result<Vec<RoutineToday>> {
         "SELECT {COLUMNS}, d.amount, d.target FROM routine_day d JOIN routine r ON r.id = d.routine_id WHERE d.day = ?1 {ORDER}"
     ))?;
     let rows = query.query_map([day], |r| {
-        let (amount, target) = (r.get(9)?, r.get(10)?);
+        let (amount, target) = (r.get(10)?, r.get(11)?);
         Ok(RoutineToday { routine: read(r)?, amount, target, done: amount >= target })
     })?;
     rows.collect()
@@ -257,7 +259,8 @@ pub(crate) fn stop_for_book(db: &Db, book: i64) -> Result<()> {
 mod tests {
     use super::*;
     use crate::db::open_memory;
-    use crate::{focus, tasks};
+    use crate::day::Quarter;
+    use crate::{focus, goals, tasks};
 
     /// 8 February 2027 is a Monday.
     fn feb(d: u32) -> Day {
@@ -265,7 +268,7 @@ mod tests {
     }
 
     fn routine(title: &str, part: Part, kind: Kind, weekdays: u8) -> Routine {
-        Routine { id: 0, title: title.into(), part, kind, weekdays, stopped: false }
+        Routine { id: 0, title: title.into(), part, kind, weekdays, goal_id: None, stopped: false }
     }
 
     fn tick(title: &str, weekdays: u8) -> Routine {
@@ -284,6 +287,17 @@ mod tests {
         ensure_day(&db, feb(13)).unwrap();
         assert!(due_on(&db, feb(13)).unwrap().is_empty());
         assert_eq!(week(&db, feb(13)).unwrap()[0].marks[5], Mark::Off);
+    }
+
+    #[test]
+    fn a_routine_keeps_its_goal() {
+        let db = open_memory();
+        let goal = goals::add(&db, "Run a half marathon", Quarter { year: 2027, q: 1 }, None).unwrap();
+        let id = add(&db, &Routine { goal_id: Some(goal), ..tick("Exercise", EVERY_DAY) }, feb(8)).unwrap();
+        assert_eq!(get(&db, id).unwrap().goal_id, Some(goal));
+        assert_eq!(due_on(&db, feb(8)).unwrap()[0].routine.goal_id, Some(goal));
+        update(&db, &Routine { goal_id: None, ..get(&db, id).unwrap() }, feb(8)).unwrap();
+        assert_eq!(get(&db, id).unwrap().goal_id, None);
     }
 
     #[test]
