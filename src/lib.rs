@@ -5,6 +5,7 @@ pub mod focus;
 pub mod goals;
 pub mod notes;
 pub mod reading;
+pub mod review;
 pub mod routines;
 pub mod score;
 pub mod settings;

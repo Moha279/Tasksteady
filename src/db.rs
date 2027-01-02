@@ -7,7 +7,7 @@ use std::time::SystemTime;
 pub type Day = chrono::NaiveDate;
 
 const COPIES: usize = 7;
-const VERSION: i64 = 5;
+const VERSION: i64 = 6;
 
 // AUTOINCREMENT: settings and the running timer remember lists and routines by id, so ids are not used twice.
 const TABLES: &str = "
@@ -54,6 +54,11 @@ UPDATE routine SET goal_id = (SELECT MIN(id) FROM goal WHERE book_id = routine.b
 ALTER TABLE session ADD COLUMN goal_id INTEGER REFERENCES goal ON DELETE SET NULL;
 UPDATE session SET goal_id = COALESCE((SELECT goal_id FROM task WHERE id = task_id), (SELECT goal_id FROM routine WHERE id = routine_id));
 PRAGMA user_version = 5;";
+
+/// What the user noted about a week, named by its Monday.
+const STEP_6: &str = "
+CREATE TABLE review(week TEXT PRIMARY KEY, worked TEXT NOT NULL, change TEXT NOT NULL);
+PRAGMA user_version = 6;";
 
 pub struct Db {
     pub conn: Connection,
@@ -234,7 +239,7 @@ fn upgrade(conn: &Connection) -> Result<()> {
     if version == VERSION {
         return Ok(());
     }
-    let steps = [TABLES, STEP_2, STEP_3, STEP_4, STEP_5];
+    let steps = [TABLES, STEP_2, STEP_3, STEP_4, STEP_5, STEP_6];
     let Some(steps) = usize::try_from(version).ok().and_then(|done| steps.get(done..)) else {
         return Err(refused("It was made by a newer version of Tasksteady."));
     };
@@ -510,13 +515,27 @@ mod tests {
 
     #[test]
     fn every_older_version_arrives_at_the_present_one() {
-        let steps = [TABLES, STEP_2, STEP_3, STEP_4];
+        let steps = [TABLES, STEP_2, STEP_3, STEP_4, STEP_5, STEP_6];
         for version in 1..=steps.len() {
             let path = folder().join("tasksteady.db");
             Connection::open(&path).unwrap().execute_batch(&steps[..version].concat()).unwrap();
             drop(open(&path, day(11)).unwrap());
             assert_eq!(version_of(&path), VERSION, "from {version}");
         }
+    }
+
+    #[test]
+    fn version_5_keeps_its_goals_and_gets_empty_reviews() {
+        let path = folder().join("tasksteady.db");
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(&[TABLES, STEP_2, STEP_3, STEP_4, STEP_5].concat()).unwrap();
+        old.execute_batch("INSERT INTO goal(title, year, quarter, color) VALUES('Run', 2027, 1, 4);").unwrap();
+        drop(old);
+        let db = open(&path, day(11)).unwrap();
+        let goal: (String, i64) = db.conn.query_row("SELECT title, color FROM goal", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(goal, ("Run".into(), 4));
+        let reviews: i64 = db.conn.query_row("SELECT COUNT(*) FROM review", [], |r| r.get(0)).unwrap();
+        assert_eq!(reviews, 0);
     }
 
     #[test]
