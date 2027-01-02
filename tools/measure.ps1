@@ -116,7 +116,7 @@ function Measure-EyeBreak([string]$situation, [double]$memory) {
 $megahertz = (Get-CimInstance Win32_Processor | Select-Object -First 1).MaxClockSpeed
 $app = $null
 try {
-    & "$env:USERPROFILE\.cargo\bin\cargo.exe" run -q --manifest-path "$root\Cargo.toml" --example seed -- $env:TASKSTEADY_DB large
+    cargo run -q --manifest-path "$root\Cargo.toml" --example seed -- $env:TASKSTEADY_DB large
     if ($LASTEXITCODE) { throw 'The sample data could not be made.' }
     $app = Start-Process $exe '--quiet' -PassThru
     $null = Get-AppWindow 'Tasksteady timer'

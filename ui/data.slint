@@ -18,7 +18,7 @@ export struct GoalRow { id: int, title: string, done: bool, bar: bool, value: fl
 // `second` and `third`: the columns in which these months begin.
 export struct QuarterRow { number: int, title: string, picture: image, goals: [GoalRow], current: bool, open: bool, second: int, third: int }
 
-// One row of the pinned list: a task or a routine.
+// One row of the pinned list or of "Next" on Home: a task or a routine.
 export struct PinRow { is-task: bool, task: TaskRow, routine: RoutineRow }
 
 // The Today page is one column of rows, and `y` is where each begins.

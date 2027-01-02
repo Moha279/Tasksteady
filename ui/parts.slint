@@ -298,7 +298,6 @@ export component Button inherits Press {
     }
 }
 
-// The name of a thing. Clicking it opens the form to edit it.
 // A name that cannot be clicked. It is crossed out once it is done.
 export component Name inherits Rectangle {
     in property <string> text;
@@ -310,6 +309,7 @@ export component Name inherits Rectangle {
     if root.done: Rectangle { x: 0; width: min(words.preferred-width, root.width); height: 1px; background: Theme.soft; }
 }
 
+// The name of a thing. Clicking it opens the form to edit it.
 export component NameButton inherits Press {
     in property <string> text;
     in property <bool> done;
