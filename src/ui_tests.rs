@@ -1386,3 +1386,19 @@ fn tasks_opens_with_the_priorities() {
     Act::get(&screen.main).invoke_open_list(view::INBOX);
     assert_eq!(data.get_tasks().row_count(), 1, "the lists still fill");
 }
+
+#[test]
+fn the_longest_form_fits_the_smallest_window() {
+    let screen = Screen::open(2, 0);
+    screen.window.set_size(PhysicalSize::new(900, 600));
+    let form = Form::get(&screen.main);
+    form.set_kind(FormKind::Routine);
+    form.set_measure(1);
+    form.set_error("Please enter a name.".into());
+    form.set_days(ModelRc::new(VecModel::from(vec![true; 7])));
+    screen.main.invoke_open_form();
+    screen.draw();
+    let pixels = screen.pixels.borrow();
+    let white = |y: usize| pixels[y * WIDTH + 250].r > 250;
+    assert!(white(300) && !white(3) && !white(596), "the form ends inside the window");
+}
