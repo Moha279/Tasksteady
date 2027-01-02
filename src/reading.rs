@@ -40,6 +40,7 @@ pub fn add_book(db: &Db, b: &NewBook, today: Day) -> Result<i64> {
             part: Part::Evening,
             kind: Kind::Pages { target, book_id: Some(id) },
             weekdays: EVERY_DAY,
+            goal_id: None,
             stopped: false,
         };
         routines::add(db, &routine, today)?;
@@ -330,7 +331,7 @@ mod tests {
         log_pages(&db, id, 5, feb(11)).unwrap();
         let kind = Kind::Pages { target: 5, book_id: Some(id) };
         let r = crate::routines::Routine {
-            id: 0, title: "Read".into(), part: Part::Evening, kind, weekdays: EVERY_DAY, stopped: false,
+            id: 0, title: "Read".into(), part: Part::Evening, kind, weekdays: EVERY_DAY, goal_id: None, stopped: false,
         };
         crate::routines::add(&db, &r, feb(11)).unwrap();
         assert!(due_on(&db, feb(11)).unwrap()[0].done);

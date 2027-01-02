@@ -9,6 +9,8 @@ pub struct Goal {
     pub quarter: Quarter,
     pub book_id: Option<i64>,
     pub done_day: Option<Day>,
+    /// One of six, from 0.
+    pub color: u8,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -18,16 +20,19 @@ pub struct WeekGoal {
     pub done_day: Option<Day>,
 }
 
-const COLUMNS: &str = "SELECT id, title, year, quarter, book_id, done_day FROM goal";
+const COLUMNS: &str = "SELECT id, title, year, quarter, book_id, done_day, color FROM goal";
 
 fn read(r: &Row) -> Result<Goal> {
     let quarter = Quarter { year: r.get(2)?, q: r.get(3)? };
-    Ok(Goal { id: r.get(0)?, title: r.get(1)?, quarter, book_id: r.get(4)?, done_day: r.get(5)? })
+    Ok(Goal { id: r.get(0)?, title: r.get(1)?, quarter, book_id: r.get(4)?, done_day: r.get(5)?, color: r.get(6)? })
 }
 
+/// The goal gets the colour that the fewest open goals have.
 pub fn add(db: &Db, title: &str, q: Quarter, book_id: Option<i64>) -> Result<i64> {
     db.conn.execute(
-        "INSERT INTO goal(title, year, quarter, book_id) VALUES(?1, ?2, ?3, ?4)",
+        "WITH c(color) AS (VALUES(0), (1), (2), (3), (4), (5))
+         INSERT INTO goal(title, year, quarter, book_id, color) SELECT ?1, ?2, ?3, ?4, color FROM c
+         ORDER BY (SELECT COUNT(*) FROM goal WHERE goal.color = c.color AND done_day IS NULL), color LIMIT 1",
         params![title, q.year, q.q, book_id],
     )?;
     Ok(db.conn.last_insert_rowid())
@@ -35,6 +40,16 @@ pub fn add(db: &Db, title: &str, q: Quarter, book_id: Option<i64>) -> Result<i64
 
 pub fn update(db: &Db, id: i64, title: &str, book_id: Option<i64>) -> Result<()> {
     db.conn.execute("UPDATE goal SET title = ?2, book_id = ?3 WHERE id = ?1", params![id, title, book_id])?;
+    Ok(())
+}
+
+/// The routines that read this book serve the goal, unless they serve another open one.
+pub fn link_book(db: &Db, id: i64, book: i64) -> Result<()> {
+    db.conn.execute(
+        "UPDATE routine SET goal_id = ?1 WHERE book_id = ?2
+         AND (goal_id IS NULL OR goal_id IN (SELECT id FROM goal WHERE done_day IS NOT NULL))",
+        [id, book],
+    )?;
     Ok(())
 }
 
@@ -149,6 +164,7 @@ mod tests {
     use super::*;
     use crate::db::open_memory;
     use crate::reading::{self, NewBook};
+    use crate::routines::{self, Kind, Part, Routine};
     use crate::tasks::{self, TaskInput};
 
     const Q1: Quarter = Quarter { year: 2027, q: 1 };
@@ -211,6 +227,37 @@ mod tests {
         move_to_next(&db, id).unwrap();
         assert_eq!(goal(&db, id).quarter, Quarter { year: 2028, q: 0 });
         assert_eq!(goal(&db, id).quarter.label(), "Whole year 2028");
+    }
+
+    #[test]
+    fn a_new_goal_takes_the_least_used_color() {
+        let db = open_memory();
+        let ids: Vec<i64> = (0..3).map(|_| add(&db, "g", Q1, None).unwrap()).collect();
+        assert_eq!(ids.iter().map(|id| goal(&db, *id).color).collect::<Vec<_>>(), [0, 1, 2]);
+        set_done(&db, ids[1], Some(day(2, 11))).unwrap();
+        let next = |db: &Db| goal(db, add(db, "g", Q1, None).unwrap()).color;
+        assert_eq!([next(&db), next(&db), next(&db), next(&db), next(&db)], [1, 3, 4, 5, 0]);
+    }
+
+    fn page_routine(db: &Db, book: i64, goal_id: Option<i64>) -> i64 {
+        let kind = Kind::Pages { target: 5, book_id: Some(book) };
+        let r = Routine { id: 0, title: "Read".into(), part: Part::Evening, kind, weekdays: 127, goal_id, stopped: false };
+        routines::add(db, &r, day(2, 11)).unwrap()
+    }
+
+    #[test]
+    fn a_goal_for_a_book_links_its_routines() {
+        let db = open_memory();
+        let b = NewBook { title: "Walden".into(), total: 300, page: 0, per_day: None };
+        let book = reading::add_book(&db, &b, day(2, 11)).unwrap();
+        let (over, other) = (add(&db, "over", Q1, Some(book)).unwrap(), add(&db, "other", Q1, None).unwrap());
+        set_done(&db, over, Some(day(2, 11))).unwrap();
+        let ids = [None, Some(over), Some(other)].map(|goal| page_routine(&db, book, goal));
+        let new = add(&db, "again", Q4, Some(book)).unwrap();
+        link_book(&db, new, book).unwrap();
+        assert_eq!(ids.map(|id| routines::get(&db, id).unwrap().goal_id), [Some(new), Some(new), Some(other)]);
+        delete(&db, new).unwrap();
+        assert_eq!(routines::get(&db, ids[0]).unwrap().goal_id, None, "the routine stays");
     }
 
     #[test]

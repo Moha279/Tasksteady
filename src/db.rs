@@ -7,7 +7,7 @@ use std::time::SystemTime;
 pub type Day = chrono::NaiveDate;
 
 const COPIES: usize = 7;
-const VERSION: i64 = 4;
+const VERSION: i64 = 5;
 
 // AUTOINCREMENT: settings and the running timer remember lists and routines by id, so ids are not used twice.
 const TABLES: &str = "
@@ -44,6 +44,16 @@ INSERT INTO book_day_new(book_id, day, pages) SELECT book_id, day, pages FROM bo
 DROP TABLE book_day;
 ALTER TABLE book_day_new RENAME TO book_day;
 PRAGMA user_version = 4;";
+
+/// Routines and sessions belong to goals, and each goal has its colour. A routine that reads the book of an open goal serves it.
+const STEP_5: &str = "
+ALTER TABLE goal ADD COLUMN color INTEGER NOT NULL DEFAULT 0;
+UPDATE goal SET color = (SELECT COUNT(*) FROM goal earlier WHERE earlier.id < goal.id AND earlier.done_day IS NULL) % 6;
+ALTER TABLE routine ADD COLUMN goal_id INTEGER REFERENCES goal ON DELETE SET NULL;
+UPDATE routine SET goal_id = (SELECT MIN(id) FROM goal WHERE book_id = routine.book_id AND done_day IS NULL) WHERE kind = 'pages';
+ALTER TABLE session ADD COLUMN goal_id INTEGER REFERENCES goal ON DELETE SET NULL;
+UPDATE session SET goal_id = COALESCE((SELECT goal_id FROM task WHERE id = task_id), (SELECT goal_id FROM routine WHERE id = routine_id));
+PRAGMA user_version = 5;";
 
 pub struct Db {
     pub conn: Connection,
@@ -224,7 +234,7 @@ fn upgrade(conn: &Connection) -> Result<()> {
     if version == VERSION {
         return Ok(());
     }
-    let steps = [TABLES, STEP_2, STEP_3, STEP_4];
+    let steps = [TABLES, STEP_2, STEP_3, STEP_4, STEP_5];
     let Some(steps) = usize::try_from(version).ok().and_then(|done| steps.get(done..)) else {
         return Err(refused("It was made by a newer version of Tasksteady."));
     };
@@ -467,6 +477,45 @@ mod tests {
             assert_eq!(lists, [Some(1), None], "sessions of a routine count for its list");
             let notes: i64 = db.conn.query_row("SELECT COUNT(*) FROM note", [], |r| r.get(0)).unwrap();
             assert_eq!(notes, 0);
+        }
+    }
+
+    #[test]
+    fn version_4_gets_its_links_to_goals() {
+        let path = folder().join("tasksteady.db");
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(&[TABLES, STEP_2, STEP_3, STEP_4].concat()).unwrap();
+        old.execute_batch(
+            "INSERT INTO book(id, title, total, page) VALUES(1, 'Walden', 300, 12), (2, 'Emma', 400, 400);
+             INSERT INTO goal(id, title, year, quarter, book_id, done_day) VALUES(1, 'Finish Walden', 2027, 1, 1, NULL),
+                 (2, 'Finish Emma', 2027, 1, 2, '2027-02-01'), (3, 'Run', 2027, 1, NULL, NULL), (4, 'a', 2027, 1, NULL, NULL),
+                 (5, 'b', 2027, 1, NULL, NULL), (6, 'c', 2027, 1, NULL, NULL), (7, 'd', 2027, 1, NULL, NULL), (8, 'e', 2027, 1, NULL, NULL);
+             INSERT INTO task(id, title, quadrant, goal_id) VALUES(1, 'Buy running shoes', 2, 3);
+             INSERT INTO routine(id, title, part, kind, target, weekdays, book_id) VALUES(1, 'Read Walden', 'evening', 'pages', 5, 127, 1),
+                 (2, 'Read Emma', 'evening', 'pages', 5, 127, 2);
+             INSERT INTO session(day, title, task_id, routine_id, started, ended, seconds) VALUES('2027-02-10', 's', 1, NULL, 0, 0, 600),
+                 ('2027-02-10', 's', NULL, 1, 0, 0, 600), ('2027-02-10', 's', NULL, NULL, 0, 0, 600);",
+        )
+        .unwrap();
+        drop(old);
+        let db = open(&path, day(11)).unwrap();
+        let all = |sql: &str| -> Vec<Option<i64>> {
+            db.conn.prepare(sql).unwrap().query_map([], |r| r.get(0)).unwrap().collect::<Result<_>>().unwrap()
+        };
+        assert_eq!(all("SELECT goal_id FROM routine ORDER BY id"), [Some(1), None], "not to a goal that is reached");
+        assert_eq!(all("SELECT goal_id FROM session ORDER BY id"), [Some(3), Some(1), None]);
+        let colors = all("SELECT color FROM goal ORDER BY id");
+        assert_eq!(colors, [0, 1, 1, 2, 3, 4, 5, 0].map(Some), "open goals take the colours in turn");
+    }
+
+    #[test]
+    fn every_older_version_arrives_at_the_present_one() {
+        let steps = [TABLES, STEP_2, STEP_3, STEP_4];
+        for version in 1..=steps.len() {
+            let path = folder().join("tasksteady.db");
+            Connection::open(&path).unwrap().execute_batch(&steps[..version].concat()).unwrap();
+            drop(open(&path, day(11)).unwrap());
+            assert_eq!(version_of(&path), VERSION, "from {version}");
         }
     }
 

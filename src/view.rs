@@ -807,7 +807,7 @@ mod tests {
             ("Plan the day", Part::Morning, Kind::Tick, EVERY_DAY),
             ("Exercise", Part::Morning, Kind::Tick, 0b0101011),
         ] {
-            routines::add(&db, &Routine { id: 0, title: title.into(), part, kind, weekdays, stopped: false }, day).unwrap();
+            routines::add(&db, &Routine { id: 0, title: title.into(), part, kind, weekdays, goal_id: None, stopped: false }, day).unwrap();
         }
         reading::log_pages(&db, walden, 2, day).unwrap();
         routines::set_tick(&db, 3, day, true).unwrap();
@@ -1009,7 +1009,7 @@ mod tests {
     #[test]
     fn a_routine_takes_its_subject_along() {
         let kind = Kind::Minutes { target: 60, list_id: Some(4) };
-        let r = Routine { id: 9, title: "Study".into(), part: Part::Day, kind, weekdays: EVERY_DAY, stopped: false };
+        let r = Routine { id: 9, title: "Study".into(), part: Part::Day, kind, weekdays: EVERY_DAY, goal_id: None, stopped: false };
         assert_eq!(routine_target(&r), Target { source: Source::Routine(9), list_id: Some(4), title: "Study".into() });
     }
 
