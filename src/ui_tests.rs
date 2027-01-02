@@ -4,6 +4,7 @@ use crate::main_window::sync;
 use crate::{view, Act, Bar, CopyRow, Data, EdgeWindow, EyeWarningWindow, Figure, Form, FormKind, HomeDay, LineKind, MainWindow, NoteRow, SessionRow, NoteWindow, PinnedWindow, SubjectRow, TaskRow, TimerState, TimerWindow, TodayKind};
 use crate::app::App;
 use tasksteady::db::Db;
+use tasksteady::routines::{self, EVERY_DAY, Kind, Part, Routine};
 use tasksteady::tasks::{self, TaskInput};
 use tasksteady::{db, goals, notes, settings};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
@@ -1518,27 +1519,57 @@ fn a_goal_on_home_opens() {
     assert_eq!(opened.get(), Some((FormKind::Goal, 1)));
 }
 
-#[test]
-fn the_keyboard_goes_to_the_rings_when_the_last_row_of_home_leaves() {
-    let (app, screen) = app_screen("home-last", 4, |db| {
+/// Home with two tasks, or with one task and then this routine. Ticks them with the keyboard until `left` of the day are open.
+fn tick_with_keys(name: &str, routine: Option<Kind>, left: u32) -> Screen {
+    let (app, screen) = app_screen(name, 4, |db| {
         settings::set_flag(db, "update_check", false).unwrap();
-        (1..=2).for_each(|i| _ = new_task(db, &format!("Task {i}"), None, true));
+        (1..=if routine.is_some() { 1 } else { 2 }).for_each(|i| _ = new_task(db, &format!("Task {i}"), None, true));
+        if let Some(kind) = routine {
+            let r = Routine { id: 0, title: "Exercise".into(), part: Part::Day, kind, weekdays: EVERY_DAY, goal_id: None, stopped: false };
+            routines::add(db, &r, crate::app::today()).unwrap();
+        }
     });
     let open = || app.score.get().planned - app.score.get().kept;
-    for left in [1, 0] {
-        for _ in 0..25 {
-            if open() == left {
-                break;
-            }
-            screen.press(Key::Tab);
-            // Only the rows, so that nothing else is switched.
-            Act::get(&screen.main).on_tab(|_| ());
-            Act::get(&screen.main).on_show_month(|_| ());
-            Act::get(&screen.main).on_focus_task(|_| ());
-            Act::get(&screen.main).on_undo(|| ());
-            screen.press(" ");
+    for _ in 0..50 {
+        if open() == left {
+            break;
         }
-        assert_eq!(open(), left);
+        screen.press(Key::Tab);
+        // Only the rows, so that nothing else is switched.
+        let act = Act::get(&screen.main);
+        act.on_tab(|_| ());
+        act.on_show_month(|_| ());
+        act.on_focus_task(|_| ());
+        act.on_focus_routine(|_| ());
+        act.on_undo(|| ());
+        screen.press(" ");
     }
-    assert!(framed(&screen).is_some());
+    assert_eq!(open(), left);
+    screen
+}
+
+#[test]
+fn the_keyboard_goes_to_the_rings_when_the_last_row_of_home_leaves() {
+    assert!(framed(&tick_with_keys("home-last", None, 0)).is_some());
+}
+
+#[test]
+fn the_keyboard_is_not_lost_when_a_routine_follows_the_last_task_of_home() {
+    assert!(framed(&tick_with_keys("home-tick-next", Some(Kind::Tick), 1)).is_some());
+}
+
+#[test]
+fn the_keyboard_is_not_lost_when_a_counted_routine_follows_on_home() {
+    assert!(framed(&tick_with_keys("home-count-next", Some(Kind::Minutes { target: 20, list_id: None }), 1)).is_some());
+}
+
+#[test]
+fn home_says_when_all_goals_of_the_quarter_are_reached() {
+    let (app, screen) = app_screen("home-goals", 4, |_| ());
+    let words = || Data::get(&screen.main).get_home_goals_words();
+    assert_eq!(words(), "No goals for this quarter yet.");
+    let goal = new_goal(&app.db, "Run a half marathon");
+    goals::set_done(&app.db, goal, Some(crate::app::today())).unwrap();
+    app.refresh_main();
+    assert_eq!(words(), "All goals for this quarter are reached.");
 }

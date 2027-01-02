@@ -190,8 +190,11 @@ export component Home inherits VerticalLayout {
                 property <int> moves: Keyboard.moves;
                 changed moves => { self.content-y = Keyboard.follow(self.absolute-position, self.width, self.height, self.content-y, self.content-height); }
                 for entry[i] in Data.plan: HorizontalLayout {
-                    // What is done leaves the list, and the last row would take the keyboard along.
-                    function leave() { if (Keyboard.clicked && i == Data.plan.length - 1) { days.focus(); } }
+                    // What is done leaves the list. Unless a row of the same kind takes its place, the keyboard would go along.
+                    function leave() {
+                        let next = Data.plan[i + 1];
+                        if (Keyboard.clicked && (i == Data.plan.length - 1 || next.is-task != entry.is-task || next.routine.kind != entry.routine.kind)) { days.focus(); }
+                    }
                     padding-right: 8px;
                     if entry.is-task: PinnedTask {
                         task: entry.task;
@@ -217,7 +220,7 @@ export component Home inherits VerticalLayout {
             heading: "Goals";
             add: "Open Goals";
             add-clicked => { Act.tab(3); }
-            if Data.home-goals.length == 0: Nothing { text: "No goals for this quarter yet."; vertical-stretch: 1; }
+            if Data.home-goals.length == 0: Nothing { text: Data.home-goals-words; vertical-stretch: 1; }
             if Data.home-goals.length > 0: Rectangle { vertical-stretch: 1; ListView {
                 y: 0;
                 height: max(1, floor(parent.height / 51px)) * 51px;

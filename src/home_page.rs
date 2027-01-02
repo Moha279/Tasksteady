@@ -4,8 +4,8 @@ use crate::app::App;
 use crate::main_window::{Main, sync};
 use crate::{Data, view};
 use chrono::Days;
-use tasksteady::day::week_start;
-use tasksteady::{score, subjects};
+use tasksteady::day::{Quarter, week_start};
+use tasksteady::{goals, score, subjects};
 use slint::{Global, ModelRc, VecModel};
 
 impl App {
@@ -32,6 +32,8 @@ impl App {
         sync(&main.home_days, days);
         sync(&main.plan, view::next_rows(db, today)?);
         sync(&main.home_goals, view::home_goals(db, today)?);
+        let none = goals::in_quarter(db, Quarter::of(today))?.is_empty();
+        data.set_home_goals_words(if none { "No goals for this quarter yet." } else { "All goals for this quarter are reached." }.into());
         data.set_figures(ModelRc::new(VecModel::from(view::figures(db, &all, minutes.iter().sum(), today)?)));
         Ok(())
     }
