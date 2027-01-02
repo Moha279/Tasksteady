@@ -802,7 +802,9 @@ mod tests {
     #[test]
     fn presence_answers_on_this_computer() {
         // A server without a screen may count as locked; only the time has to make sense.
-        assert!(presence().idle < Duration::from_secs(60 * 86_400));
+        use windows::Win32::System::SystemInformation::GetTickCount64;
+        let idle = presence().idle;
+        assert!(idle <= Duration::from_millis(unsafe { GetTickCount64() }), "not longer than Windows runs");
     }
 
     /// How long the black stays after these messages. It has no windows here.

@@ -121,10 +121,11 @@ pub fn claim(db: &Db, source: Source, goal: i64) -> Result<()> {
     Ok(())
 }
 
-/// To the next quarter. A goal for a whole year moves to the next year.
-pub fn move_to_next(db: &Db, id: i64) -> Result<()> {
-    let next = get(db, id)?.quarter.next();
-    db.conn.execute("UPDATE goal SET year = ?2, quarter = ?3 WHERE id = ?1", params![id, next.year, next.q])?;
+/// To the quarter of `today`. A goal for a whole year moves to this year.
+pub fn move_to_now(db: &Db, id: i64, today: Day) -> Result<()> {
+    let now = Quarter::of(today);
+    let q = if get(db, id)?.quarter.q == 0 { 0 } else { now.q };
+    db.conn.execute("UPDATE goal SET year = ?2, quarter = ?3 WHERE id = ?1", params![id, now.year, q])?;
     Ok(())
 }
 
@@ -259,7 +260,7 @@ mod tests {
         assert_eq!(in_quarter(&db, year).unwrap().len(), 1, "it is in no quarter");
         assert_eq!(open_goals(&db).unwrap()[0].id, id, "it comes before the quarters");
         assert_eq!((year.first_day(), year.last_day()), (day(1, 1), day(12, 31)));
-        move_to_next(&db, id).unwrap();
+        move_to_now(&db, id, Day::from_ymd_opt(2028, 5, 1).unwrap()).unwrap();
         assert_eq!(goal(&db, id).quarter, Quarter { year: 2028, q: 0 });
         assert_eq!(goal(&db, id).quarter.label(), "Whole year 2028");
     }
@@ -337,11 +338,11 @@ mod tests {
     }
 
     #[test]
-    fn move_to_next_quarter() {
+    fn a_goal_moves_past_every_quarter_that_is_over() {
         let db = open_memory();
-        let id = add(&db, "g", Q4, None).unwrap();
-        move_to_next(&db, id).unwrap();
-        assert_eq!(goal(&db, id).quarter, Quarter { year: 2028, q: 1 });
+        let id = add(&db, "g", Q1, None).unwrap();
+        move_to_now(&db, id, Day::from_ymd_opt(2028, 5, 1).unwrap()).unwrap();
+        assert_eq!(goal(&db, id).quarter, Quarter { year: 2028, q: 2 });
     }
 
     #[test]

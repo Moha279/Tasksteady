@@ -116,7 +116,7 @@ export component PinnedWindow inherits Window {
                     Label { x: 8px; width: parent.width - 16px; height: 100%; text: title; }
                 }
             }
-            if !root.choosing && root.rows.length == 0: Nothing { text: "All done."; vertical-alignment: center; }
+            if !root.choosing && root.rows.length == 0: Nothing { text: "Nothing open."; vertical-alignment: center; }
             if !root.choosing && root.rows.length > 0: ListView {
                 property <int> moves: Keyboard.moves;
                 changed moves => { self.content-y = Keyboard.follow(self.absolute-position, self.width, self.height, self.content-y, self.content-height); }
@@ -131,7 +131,6 @@ export component PinnedWindow inherits Window {
                     if !entry.is-task: RoutineLine {
                         entry: entry.routine;
                         editable: false;
-                        headings: false;
                         tick(on) => { root.tick-routine(entry.routine.id, on); }
                         start => { root.focus-routine(entry.routine.id); }
                         log => { root.log-pages(entry.routine.book); }

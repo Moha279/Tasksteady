@@ -378,7 +378,7 @@ export component Focus inherits HorizontalLayout {
                 Small { text: Data.subject-week; width: 170px; horizontal-alignment: center; }
                 IconButton { icon: Icons.next; label: "Next week"; enabled: Data.later-week; opacity: Data.later-week ? 1 : 0.3; clicked => { Act.turn-week(-1); } }
             }
-            Bars { bars: Data.subject-bars; numbers: true; vertical-stretch: 1; }
+            Bars { bars: Data.subject-bars; vertical-stretch: 1; }
         }
     }
 }

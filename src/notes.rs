@@ -70,12 +70,13 @@ pub fn delete(db: &Db, id: i64) -> Result<Option<Note>> {
     Ok(note)
 }
 
-pub fn put_back(db: &Db, n: &Note) -> Result<()> {
+/// Returns its number.
+pub fn put_back(db: &Db, n: &Note) -> Result<i64> {
     // A note that was added in between may have taken the number.
     let taken = all(db)?.iter().any(|other| other.id == n.id);
     let id = (!taken).then_some(n.id);
     db.conn.execute("INSERT INTO note(id, text, changed) VALUES(?1, ?2, ?3)", params![id, n.text, n.changed])?;
-    Ok(())
+    Ok(db.conn.last_insert_rowid())
 }
 
 /// The title and the rest.

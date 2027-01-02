@@ -1177,7 +1177,7 @@ fn a_waiting_version_shows_a_dot_and_two_buttons() {
             (180..330).step_by(9).for_each(|y| drag(&screen.window, &[(x as f32, y as f32)]));
         }
         click_all_over(&screen, 1000, 700);
-        (check.borrow().len(), download.borrow().len(), news.borrow().len())
+        (check.take().len(), download.take().len(), news.take().len())
     };
     // Right above the end of the name.
     let dot = || screen.petrol((976, 6, 10, 14));
@@ -1217,6 +1217,35 @@ fn settings_fits_the_smallest_window() {
     screen.draw();
     (200..570).step_by(8).for_each(|y| drag(&screen.window, &[(380.0, y as f32)]));
     assert_eq!(news.borrow().len(), 1);
+}
+
+#[test]
+fn the_option_under_the_mouse_is_the_marked_one() {
+    let screen = Screen::open(5, 0);
+    let names = ["No subject", "Math", "Physics", "History"].map(Into::into);
+    Data::get(&screen.main).set_focus_on(ModelRc::new(VecModel::from_iter(names)));
+    let chosen: Seen<i32> = seen!(screen, on_choose, index);
+    screen.draw();
+    drag(&screen.window, &[(115.0, 386.0)]);
+    screen.draw();
+    screen.point_at(115.0, 483.0);
+    slint::platform::update_timers_and_animations();
+    screen.press(Key::Return);
+    assert_eq!(*chosen.borrow(), [2]);
+}
+
+#[test]
+fn home_names_the_tasks_that_are_due() {
+    let (app, screen) = app_screen("home-due", 4, |_| ());
+    let words = || Data::get(&screen.main).get_plan_words().to_string();
+    assert_eq!(words(), "Nothing planned yet.");
+    for (i, text) in ["1 task is due.", "2 tasks are due."].into_iter().enumerate() {
+        let due = Some(app.day.get());
+        let task = TaskInput { title: format!("Task {i}"), quadrant: 2, list_id: None, due, goal_id: None };
+        tasks::add(&app.db, &task).unwrap();
+        app.refresh();
+        assert_eq!(words(), text);
+    }
 }
 
 /// The whole app with its main window on this tab, and with what `fill` stores.
@@ -1531,7 +1560,7 @@ fn ticking_on_home_fills_the_ring() {
     let full = screen.petrol(week);
     assert!(full > 600 && first < full / 2, "it fills in steps: {first} of {full}");
     assert_eq!((data.get_home_bold().as_str(), data.get_home_words().as_str()), ("1 good day so far.", "It is today."));
-    assert_eq!((data.get_plan().row_count(), data.get_planned()), (0, 1));
+    assert_eq!((data.get_plan().row_count(), data.get_plan_words().as_str()), (0, "All done for today."));
     Act::get(&screen.main).invoke_tab(0);
     screen.draw();
     Act::get(&screen.main).invoke_tab(4);

@@ -499,7 +499,7 @@ impl App {
             app.change(goals::set_done(&app.db, id as i64, done.then_some(app.day.get())))
         });
         on!(self, act, on_move_goal, |app, id| {
-            app.change(goals::move_to_next(&app.db, id as i64))
+            app.change(goals::move_to_now(&app.db, id as i64, app.day.get()))
         });
         on!(self, act, on_promote, |app, id| {
             if let Some(q) = app.check(goals::promote_wish(&app.db, id as i64, app.day.get())) {
@@ -977,6 +977,8 @@ impl App {
         };
         if self.check(result).is_some() {
             self.close_form();
+            // The message takes the place of an older one, so its button must not come back.
+            self.gone.take();
             self.say(match kind {
                 FormKind::Task => return self.offer("Moved to Trash", Gone::Trash(id, star), "Undo"),
                 FormKind::List => "Deleted. Its tasks are in Inbox, and its hours still count in All focus.",
@@ -1035,6 +1037,7 @@ impl Main {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tasksteady::notes;
 
     #[test]
     fn a_first_goal_reaches_the_running_timer() {
@@ -1072,6 +1075,37 @@ mod tests {
             assert_eq!(old(), Task { title: "Buy red shoes".into(), ..first.clone() });
             app.undo();
             assert_eq!(old().title, "Buy red shoes", "a second click does nothing");
+        }
+    }
+
+    #[test]
+    fn a_deletion_without_undo_ends_the_offer_before_it() {
+        let app = crate::ui_tests::headless_app("delete-offer");
+        let task = TaskInput { title: "Buy running shoes".into(), quadrant: 2, list_id: None, due: None, goal_id: None };
+        let id = tasks::add(&app.db, &task).unwrap();
+        let wish = goals::add_wish(&app.db, "See the northern lights").unwrap();
+        app.open_main();
+        app.finish_task(id, true);
+        app.open_form(FormKind::Wish, wish, 0);
+        app.delete_form();
+        let main = app.main.borrow().as_ref().unwrap().window.clone_strong();
+        assert_eq!((Data::get(&main).get_message().as_str(), Data::get(&main).get_answer().as_str()), ("Deleted", ""));
+        app.undo();
+        assert!(tasks::get(&app.db, id).unwrap().unwrap().done_day.is_some());
+    }
+
+    #[test]
+    fn a_note_that_floated_floats_again_after_undo() {
+        let app = crate::ui_tests::headless_app("undo-note");
+        let floating = || notes::floating(&app.db).unwrap().map(|n| n.text);
+        for floats in [true, false] {
+            let id = notes::add(&app.db, 0).unwrap();
+            notes::set_text(&app.db, id, "Room B 14", 0).unwrap();
+            notes::set_floating(&app.db, if floats { id } else { 0 }).unwrap();
+            app.delete_note(id);
+            assert_eq!(floating(), None);
+            app.undo();
+            assert_eq!(floating(), floats.then(|| "Room B 14".into()));
         }
     }
 

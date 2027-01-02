@@ -67,11 +67,11 @@ pub fn page(db: &Db, today: Day, choosing: bool, closed: impl Fn(&str) -> bool) 
     if choosing {
         let found = tasks::suggestions(db, today)?;
         if found.is_empty() {
-            page.add(words(TodayKind::Nothing, "No more open tasks."));
+            page.add(words(TodayKind::Nothing, "No other open tasks."));
         }
         for (t, why) in found {
             let note = match &why {
-                Why::Late => format!("Late, {}", t.due.map(|d| day_text(d, today)).unwrap_or_default()),
+                Why::Late => format!("Overdue, {}", t.due.map(|d| day_text(d, today)).unwrap_or_default()),
                 Why::Today => "Due today".into(),
                 Why::Next(goal) => format!("Next step: {goal}"),
                 Why::Open => String::new(),
@@ -245,7 +245,7 @@ mod tests {
         task(&db, "Buy running shoes", None, Some(run), false);
         let page = page(&db, feb(11), true, |_| false).unwrap();
         let notes: Vec<_> = page.rows.iter().filter(|r| r.kind == TodayKind::Option).map(|r| (r.note.as_str(), r.late)).collect();
-        assert_eq!(notes, [("Late, 9 Feb", true), ("Next step: Run a half marathon", false)]);
+        assert_eq!(notes, [("Overdue, 9 Feb", true), ("Next step: Run a half marathon", false)]);
         assert!(page.rows.iter().all(|r| r.text != "Due"));
         assert!(page.lines.is_empty(), "a suggestion is not part of the day yet");
     }

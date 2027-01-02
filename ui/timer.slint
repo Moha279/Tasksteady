@@ -91,7 +91,7 @@ export component TimerWindow inherits Window {
                 alignment: center;
                 DarkIcon {
                     icon: root.state == TimerState.running ? Icons.pause : root.state == TimerState.break ? Icons.stop : Icons.play;
-                    label: root.state == TimerState.running ? "Pause" : root.state == TimerState.break ? "End break" : "Start";
+                    label: root.state == TimerState.running ? "Pause" : root.state == TimerState.break ? "End break" : root.state == TimerState.paused ? "Resume" : "Start";
                     clicked => { if (root.state == TimerState.break) { root.stop(); } else { root.play-pause(); } }
                 }
             }
@@ -119,7 +119,7 @@ export component TimerWindow inherits Window {
                 if root.over: LinkButton { text: root.leave; tint: Theme.dark-bar; clicked => { root.stop(); } }
                 if !root.over && root.state != TimerState.break: DarkIcon {
                     icon: root.state == TimerState.running ? Icons.pause : Icons.play;
-                    label: root.state == TimerState.running ? "Pause" : "Start";
+                    label: root.state == TimerState.running ? "Pause" : root.state == TimerState.paused ? "Resume" : "Start";
                     clicked => { root.play-pause(); }
                 }
                 if root.busy || root.state == TimerState.break: DarkIcon {

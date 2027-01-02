@@ -25,7 +25,8 @@ use windows::Win32::Foundation::HWND;
 
 /// What the button in a message brings back.
 pub enum Gone {
-    Note(Note),
+    /// A note, and whether it floated.
+    Note(Note, bool),
     Session(Session, Day),
     /// A task that was ticked off.
     Done(i64),
@@ -220,7 +221,9 @@ impl App {
 
     fn wait_for_next_day(self: &Rc<Self>) {
         let start = (self.day.get() + chrono::Days::new(1)).and_hms_opt(4, 0, 1).expect("a valid time");
-        let wait = (start - Local::now().naive_local()).to_std().unwrap_or_default().max(Duration::from_secs(1));
+        let left = (start - Local::now().naive_local()).to_std().unwrap_or_default();
+        // The timer stands still while the computer sleeps, and the clock can change. So it looks every hour.
+        let wait = left.clamp(Duration::from_secs(1), Duration::from_secs(3600));
         let weak = Rc::downgrade(self);
         self.next_day.start(TimerMode::SingleShot, wait, move || {
             if let Some(app) = weak.upgrade() {
@@ -296,6 +299,10 @@ impl App {
     pub fn delete_session(self: &Rc<Self>, row: i64) {
         if let Some(Some((session, day))) = self.remove_session(row) {
             self.offer("Session deleted", Gone::Session(session, day), "Undo");
+            // A session whose time was up stays in the timer, which would store it once more.
+            if self.timer.borrow().row() == Some(row) {
+                self.timer.borrow_mut().stop(now_ms());
+            }
         }
         self.refresh();
     }
@@ -312,8 +319,12 @@ impl App {
     pub fn undo(self: &Rc<Self>) {
         self.close_message();
         match self.gone.take().map(|(_, gone)| gone) {
-            Some(Gone::Note(note)) => {
-                self.check(notes::put_back(&self.db, &note));
+            Some(Gone::Note(note, floated)) => {
+                let id = self.check(notes::put_back(&self.db, &note));
+                // Another note that floats by now stays.
+                if let Some(id) = id.filter(|_| floated && self.check(notes::floating(&self.db)) == Some(None)) {
+                    self.check(notes::set_floating(&self.db, id));
+                }
                 self.say("Note restored");
                 self.show_note();
                 self.refresh_main();
@@ -343,7 +354,9 @@ impl App {
     /// Saves the running session before the app closes.
     pub fn shut_down(&self) {
         let session = self.timer.borrow_mut().stop(now_ms());
-        self.save_session(session);
+        if self.save_session(session).is_some() {
+            self.check(score::refresh_today(&self.db, self.day.get()));
+        }
         // A window that was just moved has not stored its place yet.
         self.float.save();
         if let Some(pinned) = &*self.pinned.borrow() {

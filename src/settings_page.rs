@@ -83,7 +83,7 @@ impl App {
     /// the data file is surely closed. If it cannot start, nothing has changed.
     fn go_back(self: &Rc<Self>, day: &str) {
         if matches!(self.timer.borrow().phase(), Phase::Running | Phase::Paused | Phase::Break) {
-            return self.say("Stop the running session first.");
+            return self.say("Stop the timer first.");
         }
         let started = std::env::current_exe().and_then(|program| {
             std::process::Command::new(program).args([crate::GO_BACK, day, &std::process::id().to_string()]).spawn()
@@ -296,7 +296,7 @@ mod tests {
             assert!(app.timer.borrow().phase() == phase);
             app.say("");
             app.go_back("2027-02-10");
-            assert_eq!(page(&app, |data, _| data.get_message()), "Stop the running session first.", "{phase:?}");
+            assert_eq!(page(&app, |data, _| data.get_message()), "Stop the timer first.", "{phase:?}");
         };
         app.timer.borrow_mut().start(Target::plain(), now_ms());
         refused(Phase::Running);

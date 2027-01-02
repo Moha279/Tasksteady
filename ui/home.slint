@@ -182,7 +182,7 @@ export component Home inherits VerticalLayout {
             heading: "Next";
             add: "Open Today";
             add-clicked => { Act.tab(0); }
-            if Data.plan.length == 0: Nothing { text: Data.planned == 0 ? "Nothing planned yet." : "All done for today."; vertical-stretch: 1; }
+            if Data.plan.length == 0: Nothing { text: Data.plan-words; vertical-stretch: 1; }
             // Only whole rows show; the others scroll.
             if Data.plan.length > 0: Rectangle { vertical-stretch: 1; ListView {
                 y: 0;
@@ -204,7 +204,6 @@ export component Home inherits VerticalLayout {
                     if !entry.is-task: RoutineLine {
                         entry: entry.routine;
                         editable: false;
-                        headings: false;
                         tall: 33px;
                         tick(on) => { leave(); Act.tick-routine(entry.routine.id, on); }
                         start => { Act.focus-routine(entry.routine.id); }

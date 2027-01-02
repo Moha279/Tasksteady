@@ -38,7 +38,11 @@ impl App {
         let (db, today, place) = (&self.db, self.day.get(), &self.place);
         let data = Data::get(&main.window);
         let sessions = focus::sessions_on(db, today)?;
-        let on_clock = self.timer.borrow().target().cloned();
+        // Once the time is up, the choice is for the next session.
+        let on_clock = {
+            let timer = self.timer.borrow();
+            timer.target().filter(|_| matches!(timer.phase(), Phase::Running | Phase::Paused)).cloned()
+        };
         let now = on_clock.unwrap_or_else(|| self.chosen());
         let mut used: Vec<Target> = sessions.iter().map(|s| s.target.clone()).collect();
         used.push(now.clone());
@@ -55,7 +59,7 @@ impl App {
         let time = subjects::time(db, list, today)?;
         data.set_subject(open.key);
         data.set_subject_title(open.title);
-        let figure = |words: &str, value: SharedString| Figure { value, unit: "".into(), words: words.into() };
+        let figure = |words: &str, value: SharedString| Figure { value, words: words.into() };
         let figures = vec![
             figure("Today", open.today),
             figure("Total", open.total),
@@ -69,8 +73,9 @@ impl App {
         let minutes = subjects::week(db, list, monday)?;
         data.set_subject_bars(ModelRc::new(VecModel::from(view::bars(minutes, monday, today))));
         let which = if back == 0 { "This week" } else { "Week total" };
-        data.set_subject_total(format!("Hours per day. {which}: {}", view::time_text(minutes.iter().sum())).into());
         let sunday = monday + Days::new(6);
+        let total = subjects::minutes_between(db, list, monday, sunday)?;
+        data.set_subject_total(format!("Hours per day. {which}: {}", view::time_text(total)).into());
         data.set_subject_week(format!("{} to {}", monday.format("%-d %b"), sunday.format("%-d %b")).into());
         data.set_earlier_week(subjects::first_day(db)?.is_some_and(|first| first < monday));
         data.set_later_week(back > 0);
@@ -190,7 +195,7 @@ impl App {
     pub fn set_length(self: &Rc<Self>, length: Length) {
         self.timer.borrow_mut().set_length(length);
         if self.timer.borrow().length() != length {
-            self.say("Stop the running session first.");
+            self.say("Stop the timer first.");
         } else {
             self.check(settings::set(&self.db, "timer_length", &length.stored()));
             if length != Length::Up {
@@ -239,7 +244,8 @@ mod tests {
     use crate::main_window::FOCUS;
     use crate::ui_tests::headless_app;
     use slint::ComponentHandle;
-    use tasksteady::focus::Session;
+    use tasksteady::focus::{Session, Tick};
+    use tasksteady::score;
 
     fn page<T>(app: &App, read: impl FnOnce(Data, Act) -> T) -> T {
         let main = app.main.borrow();
@@ -258,6 +264,87 @@ mod tests {
     fn invoke(app: &App, call: impl FnOnce(Act)) {
         let window = app.main.borrow().as_ref().unwrap().window.clone_strong();
         call(Act::get(&window));
+    }
+
+    /// A session on the clock for so many seconds, as if the user had started it that long ago.
+    fn run(app: &App, target: Target, length: Length, seconds: i64) -> Tick {
+        let start = now_ms() - seconds * 1000;
+        let mut timer = app.timer.borrow_mut();
+        timer.stop(start);
+        timer.set_length(length);
+        timer.start(target, start);
+        (1..=seconds).map(|s| timer.tick(start + s * 1000)).last().unwrap()
+    }
+
+    /// A Pomodoro of one minute whose time is up, stored like in `App::tick`.
+    fn time_up(app: &App, target: Target) -> i64 {
+        assert_eq!(run(app, target, Length::Down(1), 60), Tick::TimeUp);
+        let session = app.timer.borrow().session(now_ms()).unwrap();
+        let row = focus::save(&app.db, &session, app.day.get()).unwrap();
+        app.timer.borrow_mut().saved_as(row);
+        row
+    }
+
+    #[test]
+    fn a_deleted_session_does_not_come_back() {
+        let app = open("deleted-session");
+        let stored = || focus::sessions_on(&app.db, app.day.get()).unwrap().len();
+        let acts: [fn(&Rc<App>); 3] = [App::stop_focus, App::play_pause, |app| app.shut_down()];
+        for minutes in [0, 5] {
+            app.timer.borrow_mut().set_rest(Rest { minutes, auto: false });
+            for act in acts {
+                app.delete_session(time_up(&app, Target::plain()));
+                act(&app);
+                assert_eq!(stored(), 0);
+            }
+        }
+        app.delete_session(time_up(&app, Target::plain()));
+        app.stop_focus();
+        app.undo();
+        assert_eq!(stored(), 1, "only Undo brings it back, and only once");
+    }
+
+    #[test]
+    fn a_choice_after_the_session_shows_and_is_what_starts() {
+        let app = open("choice-after");
+        let math = tasks::add_list(&app.db, "Math").unwrap();
+        tasks::add_list(&app.db, "Physics").unwrap();
+        time_up(&app, Target { list_id: Some(math), title: "Math".into(), ..Target::plain() });
+        app.refresh();
+        let physics = app.choices.borrow().iter().position(|t| t.title == "Physics").unwrap() as i32;
+        app.choose(physics);
+        assert_eq!(page(&app, |data, _| data.get_focus_pick()), physics);
+        app.play_pause();
+        assert_eq!(app.timer.borrow().target().unwrap().title, "Physics");
+    }
+
+    #[test]
+    fn minutes_reached_right_before_closing_count_for_the_day() {
+        let app = open("quit-score");
+        let kind = routines::Kind::Minutes { target: 1, list_id: None };
+        let part = routines::Part::Day;
+        let r = routines::Routine { id: 0, title: "Study".into(), part, kind, weekdays: routines::EVERY_DAY, goal_id: None, stopped: false };
+        let id = routines::add(&app.db, &r, app.day.get()).unwrap();
+        app.refresh();
+        run(&app, Target { source: Source::Routine(id), ..Target::plain() }, Length::Up, 90);
+        app.shut_down();
+        assert_eq!(score::days(&app.db, app.day.get(), app.day.get()).unwrap()[0].kept, 1);
+    }
+
+    #[test]
+    fn the_week_adds_up_like_every_other_total() {
+        let app = open("week-total");
+        let monday = week_start(app.day.get());
+        for i in 0..2 {
+            let session = Session { row: None, target: Target::plain(), started: 0, ended: 90, seconds: 90, note: String::new() };
+            focus::save(&app.db, &session, monday + Days::new(i)).unwrap();
+        }
+        app.refresh();
+        assert!(page(&app, |data, _| data.get_subject_total()).ends_with("This week: 3 min"));
+        app.place.tab.set(crate::main_window::HOME);
+        app.refresh();
+        use slint::Model;
+        assert_eq!(page(&app, |data, _| data.get_figures().row_data(1).unwrap().value), "3 min");
     }
 
     #[test]

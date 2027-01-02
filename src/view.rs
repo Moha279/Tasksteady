@@ -295,8 +295,10 @@ pub fn wish_rows(db: &Db) -> Result<Vec<CheckRow>> {
 }
 
 pub fn goal_rows(db: &Db, q: Quarter, today: Day) -> Result<Vec<GoalRow>> {
+    let focus = goals::focus_seconds(db)?;
     let row = |g: goals::Goal| {
         let progress = goals::progress(db, &g)?;
+        let minutes = focus.get(&g.id).map_or(0, |seconds| seconds / 60);
         let done = g.done_day.is_some();
         let over = !done && q.last_day() < today;
         Ok(GoalRow {
@@ -309,13 +311,15 @@ pub fn goal_rows(db: &Db, q: Quarter, today: Day) -> Result<Vec<GoalRow>> {
                 _ if done => "Reached".into(),
                 Some((page, all)) if g.book_id.is_some() => format!("{page} of {all} pages").into(),
                 Some((done, all)) => format!("{done} of {all} task{}", if all == 1 { "" } else { "s" }).into(),
+                None if minutes > 0 => format!("{} focus", hours(minutes)).into(),
                 None => "No tasks linked yet".into(),
             },
-            r#move: match q.next() {
-                _ if !over => "".into(),
-                Quarter { year, q: 0 } => format!("Move to {year}").into(),
-                next => format!("Move to {}", next.label()).into(),
-            },
+            r#move: match q.q {
+                _ if !over => "",
+                0 => "Move to this year",
+                _ => "Move to this quarter",
+            }
+            .into(),
         })
     };
     goals::in_quarter(db, q)?.into_iter().map(row).collect()
@@ -620,7 +624,7 @@ pub fn home_goals(db: &Db, today: Day) -> Result<Vec<TodayGoal>> {
 
 /// `all` are the results of every day until `today`.
 pub fn figures(db: &Db, all: &[DayScore], week_minutes: u32, today: Day) -> Result<Vec<Figure>> {
-    let figure = |value: String, words: String| Figure { value: value.into(), unit: "".into(), words: words.into() };
+    let figure = |value: String, words: String| Figure { value: value.into(), words: words.into() };
     let first = today.with_day(1).expect("every month has a first day");
     let (run, best) = score::runs(all, today);
     let goals = goals::week_goals(db, today)?;
@@ -920,15 +924,19 @@ mod tests {
         let year = Quarter { year: 2027, q: 0 };
         goals::add(&db, "Learn to play the piano", year, None).unwrap();
         assert_eq!(goal_rows(&db, year, feb(11)).unwrap()[0].r#move, "");
-        assert_eq!(goal_rows(&db, year, Day::from_ymd_opt(2028, 1, 1).unwrap()).unwrap()[0].r#move, "Move to 2028");
+        assert_eq!(goal_rows(&db, year, Day::from_ymd_opt(2028, 1, 1).unwrap()).unwrap()[0].r#move, "Move to this year");
         let q1 = Quarter { year: 2027, q: 1 };
         goals::add(&db, "Finish the Walden once", q1, Some(1)).unwrap();
-        goals::add(&db, "Run a half marathon", q1, None).unwrap();
+        let run = goals::add(&db, "Run a half marathon", q1, None).unwrap();
         let rows = goal_rows(&db, q1, feb(11)).unwrap();
         assert_eq!((rows[0].note.as_str(), rows[0].bar, rows[0].r#move.as_str()), ("212 of 604 pages", true, ""));
         assert_eq!((rows[1].note.as_str(), rows[1].bar), ("No tasks linked yet", false));
+        let target = focus::Target { source: focus::Source::Free, list_id: None, goal_id: Some(run), title: "Run".into() };
+        let s = focus::Session { row: None, target, started: 0, ended: 0, seconds: 65 * 60, note: String::new() };
+        focus::save(&db, &s, feb(11)).unwrap();
+        assert_eq!(goal_rows(&db, q1, feb(11)).unwrap()[1].note, "1:05 focus");
         let rows = goal_rows(&db, q1, Day::from_ymd_opt(2027, 4, 1).unwrap()).unwrap();
-        assert_eq!(rows[0].r#move, "Move to April to June");
+        assert_eq!(rows[0].r#move, "Move to this quarter");
     }
 
     #[test]
