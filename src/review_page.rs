@@ -19,7 +19,7 @@ fn progress_words(p: &Progress) -> String {
     let parts = [
         p.reached.then(|| "Reached".to_string()),
         (p.tasks > 0).then(|| count(p.tasks, "task")),
-        (p.routines > 0).then(|| count(p.routines, "routine")),
+        (p.routines > 0).then(|| count(p.routines, "routine day")),
         (p.pages > 0).then(|| count(p.pages, "page")),
         (p.minutes > 0).then(|| format!("{} focus", view::hours(p.minutes))),
     ];
@@ -118,8 +118,8 @@ mod tests {
     fn what_moved_a_goal_in_words() {
         let goal = Goal { id: 1, title: "Sail".into(), quarter: tasksteady::day::Quarter { year: 2027, q: 1 }, book_id: None, done_day: None, color: 0 };
         let words = |tasks, routines, pages, minutes, reached| progress_words(&Progress { goal: goal.clone(), tasks, routines, pages, minutes, reached });
-        assert_eq!(words(2, 3, 0, 260, false), "2 tasks, 3 routines, 4:20 focus");
-        assert_eq!(words(1, 1, 1, 5, false), "1 task, 1 routine, 1 page, 0:05 focus");
+        assert_eq!(words(2, 3, 0, 260, false), "2 tasks, 3 routine days, 4:20 focus");
+        assert_eq!(words(1, 1, 1, 5, false), "1 task, 1 routine day, 1 page, 0:05 focus");
         assert_eq!(words(0, 0, 38, 0, false), "38 pages");
         assert_eq!(words(0, 0, 0, 0, true), "Reached");
         assert_eq!(words(1, 0, 0, 0, true), "Reached, 1 task");

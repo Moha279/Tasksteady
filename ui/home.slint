@@ -81,7 +81,7 @@ component DayGrid inherits FocusScope {
         if (root.at + by >= 0 && root.at + by < Data.home-days.length) { root.at += by; }
     }
     property <bool> month: Data.month;
-    changed month => { root.at = root.today; }
+    changed month => { root.at = root.today; Tips.over(""); }
     changed has-focus => { root.at = root.today; }
     focus-on-click: false;
     accessible-role: image;

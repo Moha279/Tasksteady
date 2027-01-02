@@ -7,6 +7,7 @@ use tasksteady::day::{self, Day};
 use tasksteady::db::Db;
 use tasksteady::routines::{self, EVERY_DAY, Kind, Part, Routine};
 use tasksteady::tasks::{self, TaskInput};
+use tasksteady::reading::{self, NewBook};
 use tasksteady::{db, goals, notes, review, settings};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Key, Platform, PointerEventButton, WindowAdapter, WindowEvent};
@@ -1141,11 +1142,14 @@ fn the_data_part_names_the_backup_from_before_an_upgrade() {
     let screen = Screen::open(7, 0);
     let data = Data::get(&screen.main);
     data.set_settings_part(1);
-    screen.draw();
-    let before = screen.pixels.borrow().clone();
-    data.set_upgrade_copy("tasksteady-version-4-2027-02-11.db".into());
-    screen.draw();
-    assert!(before != *screen.pixels.borrow());
+    let picture = |name: &str| {
+        data.set_upgrade_copy(name.into());
+        screen.draw();
+        screen.pixels.borrow().clone()
+    };
+    let (none, one, other) = (picture(""), picture("tasksteady-version-4-2027-02-11.db"), picture("tasksteady-version-5-2027-02-11.db"));
+    assert!(none != one, "a row appears");
+    assert!(one != other, "and it shows the name");
 }
 
 #[test]
@@ -1424,18 +1428,43 @@ fn a_finished_row_has_its_whole_line_when_the_page_opens() {
 }
 
 #[test]
+fn a_line_moves_only_for_its_own_row() {
+    let (app, screen) = app_screen("today-shift", 0, |db| {
+        let (run, exam) = (new_goal(db, "Run a half marathon"), new_goal(db, "Pass the exam"));
+        new_task(db, "Summarise chapter 3", Some(exam), false);
+        let done = new_task(db, "Buy running shoes", Some(run), true);
+        tasks::set_done(db, done, Some(crate::app::today())).unwrap();
+    });
+    tasks::set_star(&app.db, 1, true).unwrap();
+    app.refresh();
+    screen.draw();
+    let lines: Vec<_> = Data::get(&screen.main).get_today_lines().iter().map(|l| (l.tint, l.done)).collect();
+    assert_eq!(lines, [(1, false), (0, true)], "the open one pushes the finished one down");
+    let full = |colour| ends(&screen, colour, 592..668).map_or(0, |[left, right]| right.0 - left.0);
+    assert_eq!(full((0xd5, 0x7a, 0x16)), 0, "the open one is not shown as done");
+    assert!(full((0x2e, 0x40, 0xb9)) > 60, "and the finished one not as just ticked");
+}
+
+#[test]
 fn today_fits_the_smallest_window() {
     let long = "Write the very long report about everything that happened ".repeat(4);
     let (app, screen) = app_screen("today-small", 0, |db| _ = new_task(db, &long, Some(new_goal(db, &long)), true));
     screen.window.set_size(PhysicalSize::new(900, 600));
     screen.draw();
-    for x in (485..620).step_by(5) {
-        drag(&screen.window, &[(x as f32, 171.0)]);
-        if planned(&app).is_empty() {
-            return;
+    let edited: Seen<i32> = Seen::default();
+    let seen = edited.clone();
+    Act::get(&screen.main).on_edit(move |kind, _| seen.borrow_mut().push(kind as i32));
+    drag(&screen.window, &[(845.0, 171.0)]);
+    assert_eq!(edited.take(), [FormKind::Goal as i32], "the goal reaches almost to the edge");
+    let pixels = screen.pixels.borrow().clone();
+    let edge = |y: usize| &pixels[y * WIDTH + 866..y * WIDTH + 879];
+    assert!((115..565).all(|y| edge(y).iter().all(|p| *p == Rgb8Pixel::new(255, 255, 255))), "and not over it");
+    (485..620).step_by(5).for_each(|x| {
+        if !planned(&app).is_empty() {
+            drag(&screen.window, &[(x as f32, 171.0)]);
         }
-    }
-    panic!("the star is out of reach");
+    });
+    assert!(planned(&app).is_empty(), "the star can be clicked");
 }
 
 #[test]
@@ -1521,7 +1550,7 @@ fn a_goal_on_home_opens() {
 }
 
 /// Home with two tasks, or with one task and then this routine. Ticks them with the keyboard until `left` of the day are open.
-fn tick_with_keys(name: &str, routine: Option<Kind>, left: u32) -> Screen {
+fn tick_with_keys(name: &str, routine: Option<Kind>, left: u32) -> (Rc<App>, Screen) {
     let (app, screen) = app_screen(name, 4, |db| {
         settings::set_flag(db, "update_check", false).unwrap();
         (1..=if routine.is_some() { 1 } else { 2 }).for_each(|i| _ = new_task(db, &format!("Task {i}"), None, true));
@@ -1546,22 +1575,47 @@ fn tick_with_keys(name: &str, routine: Option<Kind>, left: u32) -> Screen {
         screen.press(" ");
     }
     assert_eq!(open(), left);
-    screen
+    (app, screen)
+}
+
+#[test]
+fn the_keyboard_is_not_lost_when_something_else_clicks_its_row() {
+    // The keyboard is on the last task. The mouse stands for a screen reader, which clicks without a key as well.
+    let (app, screen) = tick_with_keys("home-mouse-last", None, 1);
+    (400..640).step_by(8).for_each(|y| drag(&screen.window, &[(46.0, y as f32)]));
+    screen.draw();
+    assert_eq!(app.score.get().kept, 2);
+    assert!(framed(&screen).is_some());
+}
+
+#[test]
+fn the_tip_of_a_day_goes_with_its_ring() {
+    let screen = rings(1);
+    let tips: Seen<String> = Seen::default();
+    let seen = tips.clone();
+    crate::Tips::get(&screen.main).on_over(move |text| seen.borrow_mut().push(text.into()));
+    screen.point_at(500.0, 225.0);
+    screen.draw();
+    assert_eq!(tips.borrow().last().unwrap(), "Day 3");
+    Data::get(&screen.main).set_month(true);
+    screen.draw();
+    screen.draw();
+    assert_eq!(tips.borrow().last().unwrap(), "");
 }
 
 #[test]
 fn the_keyboard_goes_to_the_rings_when_the_last_row_of_home_leaves() {
-    assert!(framed(&tick_with_keys("home-last", None, 0)).is_some());
+    assert!(framed(&tick_with_keys("home-last", None, 0).1).is_some());
 }
 
 #[test]
 fn the_keyboard_is_not_lost_when_a_routine_follows_the_last_task_of_home() {
-    assert!(framed(&tick_with_keys("home-tick-next", Some(Kind::Tick), 1)).is_some());
+    assert!(framed(&tick_with_keys("home-tick-next", Some(Kind::Tick), 1).1).is_some());
 }
 
 #[test]
 fn the_keyboard_is_not_lost_when_a_counted_routine_follows_on_home() {
-    assert!(framed(&tick_with_keys("home-count-next", Some(Kind::Minutes { target: 20, list_id: None }), 1)).is_some());
+    assert!(framed(&tick_with_keys("home-count-next", Some(Kind::Minutes { target: 20, list_id: None }), 1).1).is_some());
 }
 
 #[test]
@@ -1618,6 +1672,46 @@ fn a_note_is_saved_to_the_week_it_was_typed_in() {
     let notes = |weeks| review::notes(&app.db, monday(weeks)).unwrap();
     assert_eq!(notes(0), ("Mornings!".into(), "Sleep".into()));
     assert_eq!(notes(1), ("Long walks!".into(), "".into()));
+    // The arrow leaves the keyboard in the box, which belongs to the other week now.
+    drag(&screen.window, &[(936.0, 76.0)]);
+    screen.draw();
+    screen.press(Key::End);
+    type_text(&screen, "?");
+    assert_eq!((notes(0).0.as_str(), notes(1).0.as_str()), ("Mornings!", "Long walks!?"));
+    act.invoke_tab(0);
+    screen.draw();
+    act.invoke_tab(main_window::REVIEW);
+    screen.draw();
+    assert_eq!(Data::get(&screen.main).get_review_worked(), "Mornings!", "also after another page");
+}
+
+#[test]
+fn a_goal_with_every_kind_of_progress_keeps_room_for_its_name() {
+    let (_app, screen) = review_page("review-wide", |db| {
+        let today = crate::app::today();
+        let book = NewBook { title: "Walden".into(), total: 300, page: 0, per_day: None };
+        let book = reading::add_book(db, &book, monday(0)).unwrap();
+        let goal = goals::add(db, "Pass the physics exam in spring", day::Quarter::of(today), Some(book)).unwrap();
+        reading::log_pages(db, book, 140, today).unwrap();
+        (0..12).for_each(|_| tasks::set_done(db, new_task(db, "Task", Some(goal), false), Some(today)).unwrap());
+        for _ in 0..2 {
+            let r = Routine { id: 0, title: "Study".into(), part: Part::Day, kind: Kind::Tick, weekdays: EVERY_DAY, goal_id: Some(goal), stopped: false };
+            let id = routines::add(db, &r, monday(0)).unwrap();
+            for day in monday(0).iter_days().take(7) {
+                db.conn.execute("INSERT OR REPLACE INTO routine_day(routine_id, day, amount, target) VALUES(?1, ?2, 1, 1)", (id, day)).unwrap();
+            }
+        }
+        db.conn.execute("INSERT INTO session(day, started, ended, seconds, title, goal_id) VALUES(?1, 0, 0, 44400, 's', ?2)", (today, goal)).unwrap();
+        goals::set_done(db, goal, Some(today)).unwrap();
+    });
+    assert_eq!(Data::get(&screen.main).get_review_progress().row_data(0).unwrap().words, "Reached, 12 tasks, 14 routine days, 140 pages, 12:20 focus");
+    screen.window.set_size(PhysicalSize::new(900, 600));
+    screen.draw();
+    let opened = Rc::new(Cell::new(false));
+    let seen = opened.clone();
+    Act::get(&screen.main).on_edit(move |_, _| seen.set(true));
+    (240..300).step_by(6).for_each(|y| drag(&screen.window, &[(200.0, y as f32)]));
+    assert!(opened.get());
 }
 
 #[test]
@@ -1807,6 +1901,15 @@ fn past_weeks_show_what_was_reached_without_a_checkbox() {
 fn review_without_goals_leads_to_them() {
     let (app, screen) = review_page("review-empty", |_| ());
     let data = Data::get(&screen.main);
+    let tabs: Seen<i32> = seen!(screen, on_tab, key);
+    let open_goals = || {
+        screen.draw();
+        (180..330).step_by(6).for_each(|y| drag(&screen.window, &[(50.0, y as f32)]));
+        tabs.take()
+    };
+    Act::get(&screen.main).invoke_turn_review(-1);
+    assert_eq!((data.get_review_empty().as_str(), open_goals()), ("No goals yet.", vec![3]));
+    Act::get(&screen.main).invoke_turn_review(1);
     assert_eq!(data.get_review_empty(), "No goals yet.");
     let goal = new_goal(&app.db, "Sail");
     app.refresh_main();
@@ -1814,8 +1917,5 @@ fn review_without_goals_leads_to_them() {
     goals::set_done(&app.db, goal, Some(monday(2))).unwrap();
     app.refresh_main();
     assert_eq!(data.get_review_empty(), "No open goals for this quarter.");
-    let tabs: Seen<i32> = seen!(screen, on_tab, key);
-    screen.draw();
-    (180..330).step_by(6).for_each(|y| drag(&screen.window, &[(50.0, y as f32)]));
-    assert_eq!(*tabs.borrow(), [3]);
+    assert_eq!(open_goals(), [3]);
 }

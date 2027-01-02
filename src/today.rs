@@ -25,7 +25,7 @@ pub struct TodayPage {
     pub lines: Vec<TodayLine>,
     pub height: f32,
     /// The goal and the place of each row that serves one, and whether it is done.
-    served: Vec<(i64, f32, bool)>,
+    served: Vec<(i32, i64, f32, bool)>,
 }
 
 impl TodayPage {
@@ -37,7 +37,8 @@ impl TodayPage {
 
     fn serving(&mut self, row: TodayRow, goal: Option<i64>, done: bool, names: &HashMap<i64, Goal>) {
         let goal = goal.and_then(|id| names.get(&id));
-        self.served.extend(goal.map(|g| (g.id, self.height, done)));
+        let key = if row.kind == TodayKind::Routine { -row.routine.id } else { row.task.id };
+        self.served.extend(goal.map(|g| (key, g.id, self.height, done)));
         self.add(TodayRow { goal: goal.map(|g| (&g.title).into()).unwrap_or_default(), ..row });
     }
 }
@@ -119,7 +120,7 @@ pub fn page(db: &Db, today: Day, choosing: bool, closed: impl Fn(&str) -> bool) 
 fn place_goals(db: &Db, page: &mut TodayPage, names: &HashMap<i64, Goal>) -> Result<()> {
     let focus = goals::focus_seconds(db)?;
     let mut free = 0.0;
-    for (id, y, done) in std::mem::take(&mut page.served) {
+    for (row, id, y, done) in std::mem::take(&mut page.served) {
         let goal = &names[&id];
         let at = match page.goals.iter().find(|g| g.id == id as i32) {
             Some(placed) => placed.y,
@@ -130,7 +131,7 @@ fn place_goals(db: &Db, page: &mut TodayPage, names: &HashMap<i64, Goal>) -> Res
                 y
             }
         };
-        page.lines.push(TodayLine { from: y + ROW / 2.0, to: at + ROW / 2.0, tint: goal.color as i32, done });
+        page.lines.push(TodayLine { row, from: y + ROW / 2.0, to: at + ROW / 2.0, tint: goal.color as i32, done });
     }
     page.height = page.height.max(free);
     Ok(())
@@ -272,6 +273,7 @@ mod tests {
         assert_eq!(page.goals.iter().map(|g| (g.title.as_str(), g.tint)).collect::<Vec<_>>(), [("Pass the exam", 0), ("Run a half marathon", 1)]);
         let row = |title: &str| page.rows.iter().find(|r| r.task.title == title || r.routine.title == title).unwrap();
         let line = |title: &str, g: usize, done| TodayLine {
+            row: row(title).task.id - row(title).routine.id,
             from: row(title).y + ROW / 2.0,
             to: page.goals[g].y + ROW / 2.0,
             tint: g as i32,

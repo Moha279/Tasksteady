@@ -94,6 +94,11 @@ impl Eyes {
         if seen.full { Next::Wait(AGAIN) } else { Next::Break }
     }
 
+    /// Another reason begins the 20 minutes, so what was seen before no longer counts.
+    pub fn start_anew(&mut self) {
+        self.away = false;
+    }
+
     /// The user's own sentence, or the next one of ours.
     pub fn sentence(&mut self, text: &str) -> String {
         let own = own(text);
