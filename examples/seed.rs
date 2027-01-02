@@ -1,12 +1,12 @@
 //! Fills a new database for trying out and measuring: cargo run --example seed -- <file> [large]
 
 use chrono::{Days, Local, NaiveTime};
-use tasksteady::day::{Quarter, logical_day};
+use tasksteady::day::{Quarter, logical_day, week_start};
 use tasksteady::focus::{Session, Source, Target};
 use tasksteady::reading::NewBook;
 use tasksteady::routines::{EVERY_DAY, Kind, Part, Routine};
 use tasksteady::tasks::TaskInput;
-use tasksteady::{db, focus, goals, notes, reading, routines, score, tasks};
+use tasksteady::{db, focus, goals, notes, reading, review, routines, score, tasks};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
@@ -81,6 +81,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         goals::add_week(&db, title)?;
     }
     goals::set_week_done(&db, 3, Some(today))?;
+    let monday = week_start(today);
+    review::set_notes(&db, monday - Days::new(7), "Mornings work better for studying than nights.", "Put the phone in another room.")?;
+    review::set_notes(&db, monday - Days::new(14), "", "Choose the tasks for the day the evening before.")?;
     for title in ["See the northern lights", "Build my own desk", "Learn to sail"] {
         goals::add_wish(&db, title)?;
     }

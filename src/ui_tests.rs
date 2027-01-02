@@ -1593,7 +1593,7 @@ const WORKED: (f32, f32) = (700.0, 195.0);
 
 #[test]
 fn a_note_is_saved_to_the_week_it_was_typed_in() {
-    let (app, screen) = review_page("review-notes", |_| ());
+    let (app, screen) = review_page("review-notes", |db| review::set_notes(db, monday(1), "Long walks", "").unwrap());
     let act = Act::get(&screen.main);
     let turn = |by| {
         act.invoke_turn_review(by);
@@ -1610,13 +1610,14 @@ fn a_note_is_saved_to_the_week_it_was_typed_in() {
     screen.window.dispatch_event(WindowEvent::KeyPressed { text: Key::Control.into() });
     (0..3).for_each(|_| screen.press("z"));
     screen.window.dispatch_event(WindowEvent::KeyReleased { text: Key::Control.into() });
-    type_text(&screen, "Lists");
+    screen.press(Key::End);
+    type_text(&screen, "!");
     turn(1);
     screen.press(Key::End);
     type_text(&screen, "!");
     let notes = |weeks| review::notes(&app.db, monday(weeks)).unwrap();
     assert_eq!(notes(0), ("Mornings!".into(), "Sleep".into()));
-    assert_eq!(notes(1), ("Lists".into(), "".into()));
+    assert_eq!(notes(1), ("Long walks!".into(), "".into()));
 }
 
 #[test]
