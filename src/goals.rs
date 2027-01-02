@@ -138,6 +138,10 @@ pub fn week_goals(db: &Db, today: Day) -> Result<Vec<WeekGoal>> {
     rows.collect()
 }
 
+pub fn week_title(db: &Db, id: i64) -> Result<String> {
+    db.conn.query_row("SELECT title FROM week_goal WHERE id = ?1", [id], |r| r.get(0))
+}
+
 pub fn add_week(db: &Db, title: &str) -> Result<i64> {
     db.conn.execute("INSERT INTO week_goal(title) VALUES(?1)", [title])?;
     Ok(db.conn.last_insert_rowid())

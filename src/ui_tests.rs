@@ -1747,6 +1747,34 @@ fn review_fits_the_smallest_window() {
 }
 
 #[test]
+fn weekly_goals_of_a_past_week_can_all_be_reached_and_read() {
+    let long = "Write the summary of chapters 3 to 5 for the physics exam ".repeat(2);
+    let (_app, screen) = review_page("review-past-long", |db| {
+        for _ in 0..10 {
+            let id = goals::add_week(db, &long).unwrap();
+            goals::set_week_done(db, id, Some(monday(1))).unwrap();
+        }
+    });
+    screen.window.set_size(PhysicalSize::new(900, 600));
+    let act = Act::get(&screen.main);
+    act.invoke_turn_review(-1);
+    let form = Form::get(&screen.main);
+    act.invoke_edit(FormKind::WeekGoal, 1);
+    assert_eq!((form.get_heading().as_str(), form.get_name().as_str()), ("Edit weekly goal", long.as_str()));
+    form.invoke_cancel();
+    let seen = Rc::new(RefCell::new(BTreeSet::new()));
+    let found = seen.clone();
+    act.on_edit(move |kind, id| _ = found.borrow_mut().insert((kind as i32, id)));
+    act.on_tab(|_| ());
+    act.on_turn_review(|_| ());
+    for _ in 0..50 {
+        screen.press(Key::Tab);
+        screen.press(Key::Return);
+    }
+    assert_eq!(seen.borrow().len(), 10);
+}
+
+#[test]
 fn past_weeks_show_what_was_reached_without_a_checkbox() {
     let (_app, screen) = review_page("review-past", |db| {
         for (title, day) in [("Run twice", Some(monday(1))), ("Call the library", None)] {
@@ -1772,7 +1800,7 @@ fn past_weeks_show_what_was_reached_without_a_checkbox() {
     click_list();
     assert!(ticked.take().is_empty());
     assert_eq!(data.get_review_still().row_count(), 0);
-    assert_eq!(data.get_review_empty(), "No progress on goals in this week.");
+    assert_eq!(data.get_review_empty(), "No progress on goals that week.");
 }
 
 #[test]
@@ -1786,6 +1814,8 @@ fn review_without_goals_leads_to_them() {
     goals::set_done(&app.db, goal, Some(monday(2))).unwrap();
     app.refresh_main();
     assert_eq!(data.get_review_empty(), "No open goals for this quarter.");
-    Act::get(&screen.main).on_tab(|tab| assert_eq!(tab, 3));
+    let tabs: Seen<i32> = seen!(screen, on_tab, key);
+    screen.draw();
     (180..330).step_by(6).for_each(|y| drag(&screen.window, &[(50.0, y as f32)]));
+    assert_eq!(*tabs.borrow(), [3]);
 }

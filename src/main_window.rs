@@ -655,7 +655,7 @@ impl App {
             FormKind::Routine => ("routine", "Add routine"),
             FormKind::Book => ("book", "Add book"),
             FormKind::Goal => ("goal", "Add goal"),
-            FormKind::WeekGoal => ("goal for this week", "Add goal"),
+            FormKind::WeekGoal => ("weekly goal", "Add goal"),
             FormKind::Wish => ("wish", "Add wish"),
             // On the Focus page a list is called what it is there.
             FormKind::List if self.place.tab.get() == FOCUS => ("subject", "Add subject"),
@@ -750,8 +750,9 @@ impl App {
                 form.set_quarter(choices.quarters.iter().position(|q| q.q as i32 == preset).unwrap_or(0) as i32);
             }
             FormKind::WeekGoal => {
-                let old = goals::week_goals(db, self.day.get())?.into_iter().find(|g| g.id == id);
-                form.set_name(old.map(|g| g.title).unwrap_or_default().into());
+                if id != 0 {
+                    form.set_name(goals::week_title(db, id)?.into());
+                }
             }
             FormKind::Wish => {
                 let old = goals::wishes(db)?.into_iter().find(|w| w.0 == id);
