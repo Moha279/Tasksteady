@@ -19,7 +19,7 @@ impl App {
             (Source::Free, Some(id)) => self
                 .check(tasks::lists(&self.db))
                 .and_then(|lists| lists.into_iter().find(|l| l.0 == id))
-                .map(|(_, title)| Target { title, ..old }),
+                .and_then(|(_, title)| self.check(view::subject_target(&self.db, id, title))),
             (Source::Task(id), _) => self
                 .check(tasks::get(&self.db, id))
                 .flatten()
@@ -166,7 +166,7 @@ impl App {
     /// 0 starts without a subject.
     pub fn focus_subject(self: &Rc<Self>, key: i64) {
         let name = self.check(tasks::lists(&self.db)).and_then(|lists| lists.into_iter().find(|l| l.0 == key));
-        let t = name.map_or_else(Target::plain, |(id, title)| Target { source: Source::Free, list_id: Some(id), title });
+        let t = name.and_then(|(id, title)| self.check(view::subject_target(&self.db, id, title))).unwrap_or_else(Target::plain);
         self.chosen.replace(t.clone());
         self.place.subject.set(key);
         self.focus_on(t);

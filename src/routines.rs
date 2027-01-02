@@ -276,7 +276,7 @@ mod tests {
     }
 
     fn session(db: &Db, source: focus::Source, list_id: Option<i64>, minutes: u32, day: Day) {
-        let target = focus::Target { source, list_id, title: "s".into() };
+        let target = focus::Target { source, list_id, goal_id: None, title: "s".into() };
         focus::save(db, &focus::Session { row: None, target, started: 0, ended: 0, seconds: minutes * 60, note: String::new() }, day).unwrap();
     }
 

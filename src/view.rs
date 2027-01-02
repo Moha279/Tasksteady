@@ -441,13 +441,17 @@ pub fn saved_text(s: &focus::Session) -> String {
 }
 
 pub fn task_target(t: &Task) -> Target {
-    Target { source: Source::Task(t.id), list_id: t.list_id, title: t.title.clone() }
+    Target { source: Source::Task(t.id), list_id: t.list_id, goal_id: t.goal_id, title: t.title.clone() }
 }
 
 /// The time also counts for the list the routine is linked to.
 pub fn routine_target(r: &Routine) -> Target {
     let list_id = if let Kind::Minutes { list_id, .. } = r.kind { list_id } else { None };
-    Target { source: Source::Routine(r.id), list_id, title: r.title.clone() }
+    Target { source: Source::Routine(r.id), list_id, goal_id: r.goal_id, title: r.title.clone() }
+}
+
+pub fn subject_target(db: &Db, id: i64, title: String) -> Result<Target> {
+    Ok(Target { source: Source::Free, list_id: Some(id), goal_id: goals::of_subject(db, id)?, title })
 }
 
 fn choice_text(t: &Target) -> String {
@@ -463,7 +467,9 @@ fn choice_text(t: &Target) -> String {
 /// `used` are targets that must be there as well, for example a task that is finished by now.
 pub fn focus_choices(db: &Db, today: Day, used: &[Target]) -> Result<(Vec<SharedString>, Vec<Target>)> {
     let mut all = vec![Target::plain()];
-    all.extend(tasks::lists(db)?.into_iter().map(|(id, title)| Target { source: Source::Free, list_id: Some(id), title }));
+    for (id, title) in tasks::lists(db)? {
+        all.push(subject_target(db, id, title)?);
+    }
     let due = routines::due_on(db, today)?;
     all.extend(due.iter().filter(|r| matches!(r.routine.kind, Kind::Minutes { .. })).map(|r| routine_target(&r.routine)));
     all.extend(tasks::to_focus(db)?.iter().map(task_target));
@@ -968,7 +974,7 @@ mod tests {
         let db = sample();
         score::refresh_today(&db, feb(11)).unwrap();
         for minutes in [25, 30] {
-            let target = focus::Target { source: focus::Source::Free, list_id: None, title: "Study".into() };
+            let target = focus::Target { source: focus::Source::Free, list_id: None, goal_id: None, title: "Study".into() };
             let s = focus::Session { row: None, target, started: 0, ended: 0, seconds: minutes * 60, note: String::new() };
             focus::save(&db, &s, feb(11)).unwrap();
         }
@@ -1010,7 +1016,7 @@ mod tests {
     fn a_routine_takes_its_subject_along() {
         let kind = Kind::Minutes { target: 60, list_id: Some(4) };
         let r = Routine { id: 9, title: "Study".into(), part: Part::Day, kind, weekdays: EVERY_DAY, goal_id: None, stopped: false };
-        assert_eq!(routine_target(&r), Target { source: Source::Routine(9), list_id: Some(4), title: "Study".into() });
+        assert_eq!(routine_target(&r), Target { source: Source::Routine(9), list_id: Some(4), goal_id: None, title: "Study".into() });
     }
 
     #[test]

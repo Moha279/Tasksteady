@@ -69,7 +69,7 @@ mod tests {
     }
 
     fn focused(db: &Db, source: Source, list_id: Option<i64>, minutes: u32, day: Day) -> i64 {
-        let target = Target { source, list_id, title: "any".into() };
+        let target = Target { source, list_id, goal_id: None, title: "any".into() };
         focus::save(db, &Session { row: None, target, started: 0, ended: 0, seconds: minutes * 60, note: String::new() }, day).unwrap()
     }
 

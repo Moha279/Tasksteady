@@ -91,13 +91,15 @@ pub enum Source {
 pub struct Target {
     pub source: Source,
     pub list_id: Option<i64>,
+    /// The goal the time counts for. A session keeps it when its task gets another one later.
+    pub goal_id: Option<i64>,
     pub title: String,
 }
 
 impl Target {
     /// A session for nothing in particular.
     pub fn plain() -> Self {
-        Target { source: Source::Free, list_id: None, title: "Focus".into() }
+        Target { source: Source::Free, list_id: None, goal_id: None, title: "Focus".into() }
     }
 
     /// The same task, routine or subject, whatever it is called by now.
@@ -379,9 +381,10 @@ pub fn assign(db: &Db, row: i64, t: &Target) -> Result<()> {
     let (task, routine) = ids(t);
     db.conn.execute(
         "UPDATE session SET title = ?2, task_id = (SELECT id FROM task WHERE id = ?3),
-             routine_id = (SELECT id FROM routine WHERE id = ?4), list_id = (SELECT id FROM list WHERE id = ?5)
+             routine_id = (SELECT id FROM routine WHERE id = ?4), list_id = (SELECT id FROM list WHERE id = ?5),
+             goal_id = (SELECT id FROM goal WHERE id = ?6)
          WHERE id = ?1",
-        params![row, t.title, task, routine, t.list_id],
+        params![row, t.title, task, routine, t.list_id, t.goal_id],
     )?;
     Ok(())
 }
@@ -398,12 +401,13 @@ pub fn save(db: &Db, s: &Session, day: Day) -> Result<i64> {
         }
     }
     let (task, routine) = ids(&s.target);
-    // The lookups give NULL when the task, routine or list was removed while the timer ran.
+    // The lookups give NULL when the task, routine, list or goal was removed while the timer ran.
     db.conn.execute(
-        "INSERT INTO session(day, title, task_id, routine_id, list_id, started, ended, seconds, note)
+        "INSERT INTO session(day, title, task_id, routine_id, list_id, started, ended, seconds, note, goal_id)
          VALUES(?1, ?2, (SELECT id FROM task WHERE id = ?3), (SELECT id FROM routine WHERE id = ?4),
-                (SELECT id FROM list WHERE id = ?5), ?6, ?7, ?8, ?9)",
-        params![day, s.target.title, task, routine, s.target.list_id, s.started, s.ended, s.seconds, s.note],
+                (SELECT id FROM list WHERE id = ?5), ?6, ?7, ?8, ?9,
+                (SELECT id FROM goal WHERE id = ?10))",
+        params![day, s.target.title, task, routine, s.target.list_id, s.started, s.ended, s.seconds, s.note, s.target.goal_id],
     )?;
     Ok(db.conn.last_insert_rowid())
 }
@@ -426,7 +430,7 @@ pub fn delete(db: &Db, row: i64) -> Result<Option<(Session, Day)>> {
 
 pub fn sessions_on(db: &Db, day: Day) -> Result<Vec<Session>> {
     let mut query = db.conn.prepare_cached(
-        "SELECT id, task_id, routine_id, list_id, title, started, ended, seconds, note
+        "SELECT id, task_id, routine_id, list_id, title, started, ended, seconds, note, goal_id
          FROM session WHERE day = ?1 ORDER BY started, id",
     )?;
     let rows = query.query_map([day], |r| {
@@ -437,7 +441,7 @@ pub fn sessions_on(db: &Db, day: Day) -> Result<Vec<Session>> {
         };
         Ok(Session {
             row: r.get(0)?,
-            target: Target { source, list_id: r.get(3)?, title: r.get(4)? },
+            target: Target { source, list_id: r.get(3)?, goal_id: r.get(9)?, title: r.get(4)? },
             started: r.get(5)?,
             ended: r.get(6)?,
             seconds: r.get(7)?,
@@ -450,13 +454,13 @@ pub fn sessions_on(db: &Db, day: Day) -> Result<Vec<Session>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db;
+    use crate::{db, goals};
 
     const S: i64 = 1000;
     const T0: i64 = 1_802_000_000_000;
 
     fn free() -> Target {
-        Target { source: Source::Free, list_id: None, title: "Focus".into() }
+        Target { source: Source::Free, list_id: None, goal_id: None, title: "Focus".into() }
     }
 
     /// Ticks once a second for `seconds` and returns everything but `Nothing`.
@@ -586,7 +590,7 @@ mod tests {
     fn switching_returns_old_session() {
         let (mut t, mut now) = started(Length::Down(55));
         run(&mut t, &mut now, 90);
-        let next = Target { source: Source::Task(7), list_id: None, title: "Study".into() };
+        let next = Target { source: Source::Task(7), list_id: None, goal_id: None, title: "Study".into() };
         let old = t.start(next, now).unwrap();
         assert_eq!((old.target.title.as_str(), old.seconds), ("Focus", 90));
         assert_eq!(t.shown_seconds(now), 3300);
@@ -698,7 +702,7 @@ mod tests {
         run(&mut t, &mut now, 60);
         let row = save(&db, &t.session(now).unwrap(), day).unwrap();
         t.saved_as(row);
-        let math = Target { source: Source::Free, list_id: Some(math), title: "Math".into() };
+        let math = Target { source: Source::Free, list_id: Some(math), goal_id: None, title: "Math".into() };
         t.set_target(math.clone());
         assign(&db, t.row().unwrap(), &math).unwrap();
         assert_eq!(sessions_on(&db, day).unwrap()[0].target, math);
@@ -710,8 +714,34 @@ mod tests {
     }
 
     #[test]
+    fn a_session_keeps_its_goal() {
+        let db = db::open_memory();
+        let day = db::Day::from_ymd_opt(2027, 2, 11).unwrap();
+        let q = crate::day::Quarter { year: 2027, q: 1 };
+        let ids = ["Run", "Read"].map(|title| goals::add(&db, title, q, None).unwrap());
+        let on = |goal| Target { goal_id: Some(goal), ..free() };
+        let goal_of = |row: i64| sessions_on(&db, day).unwrap().into_iter().find(|s| s.row == Some(row)).unwrap().target.goal_id;
+        let (mut t, mut now) = started(Length::Down(55));
+        t.set_target(on(ids[0]));
+        run(&mut t, &mut now, 60);
+        let row = save(&db, &t.session(now).unwrap(), day).unwrap();
+        assert_eq!(goal_of(row), Some(ids[0]));
+        let (gone, _) = delete(&db, row).unwrap().unwrap();
+        let row = save(&db, &gone, day).unwrap();
+        assert_eq!(goal_of(row), Some(ids[0]), "put back");
+        assign(&db, row, &on(ids[1])).unwrap();
+        assert_eq!(goal_of(row), Some(ids[1]));
+        assign(&db, row, &free()).unwrap();
+        assert_eq!(goal_of(row), None);
+        // The goal is deleted while the timer runs.
+        goals::delete(&db, ids[0]).unwrap();
+        let row = save(&db, &gone, day).unwrap();
+        assert_eq!(goal_of(row), None);
+    }
+
+    #[test]
     fn same_target() {
-        let at = |source, list_id| Target { source, list_id, title: "any".into() };
+        let at = |source, list_id| Target { source, list_id, goal_id: None, title: "any".into() };
         assert!(Target::plain().same_as(&at(Source::Free, None)));
         assert!(!Target::plain().same_as(&at(Source::Free, Some(1))));
         assert!(at(Source::Task(1), None).same_as(&at(Source::Task(1), Some(2))), "a task may change its list");
@@ -737,7 +767,7 @@ mod tests {
         let db = db::open_memory();
         let day = db::Day::from_ymd_opt(2027, 2, 11).unwrap();
         let mut t = Timer::new(Length::Down(55));
-        t.start(Target { source: Source::Task(99), list_id: Some(5), title: "Gone".into() }, T0);
+        t.start(Target { source: Source::Task(99), list_id: Some(5), goal_id: None, title: "Gone".into() }, T0);
         let mut now = T0;
         run(&mut t, &mut now, 60);
         save(&db, &t.stop(now).unwrap(), day).unwrap();

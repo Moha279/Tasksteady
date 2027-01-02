@@ -1,6 +1,8 @@
 use crate::day::{Quarter, week_start};
 use crate::db::{Day, Db};
+use crate::focus::Source;
 use rusqlite::{OptionalExtension, Result, Row, params};
+use std::collections::HashMap;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Goal {
@@ -91,6 +93,30 @@ pub fn progress(db: &Db, g: &Goal) -> Result<Option<(u32, u32)>> {
     Ok((all > 0).then_some((done, all)))
 }
 
+/// Focus time that counts for each goal. A goal without any is not in it.
+pub fn focus_seconds(db: &Db) -> Result<HashMap<i64, u32>> {
+    let sums = "SELECT goal_id, SUM(seconds) FROM session WHERE goal_id IS NOT NULL GROUP BY goal_id";
+    db.conn.prepare_cached(sums)?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
+}
+
+/// The goal a subject serves: that of the routine its focus time fills.
+pub fn of_subject(db: &Db, list: i64) -> Result<Option<i64>> {
+    let goal = "SELECT goal_id FROM routine WHERE list_id = ?1 AND kind = 'minutes' AND stopped = 0 AND goal_id IS NOT NULL
+                ORDER BY id LIMIT 1";
+    db.conn.query_row(goal, [list], |r| r.get(0)).optional()
+}
+
+/// Gives a task's or routine's past sessions to its first goal. Those that have a goal keep it.
+pub fn claim(db: &Db, source: Source, goal: i64) -> Result<()> {
+    let (column, id) = match source {
+        Source::Task(id) => ("task_id", id),
+        Source::Routine(id) => ("routine_id", id),
+        Source::Free => return Ok(()),
+    };
+    db.conn.execute(&format!("UPDATE session SET goal_id = ?2 WHERE {column} = ?1 AND goal_id IS NULL"), [id, goal])?;
+    Ok(())
+}
+
 /// To the next quarter. A goal for a whole year moves to the next year.
 pub fn move_to_next(db: &Db, id: i64) -> Result<()> {
     let next = get(db, id)?.quarter.next();
@@ -163,6 +189,7 @@ pub fn promote_wish(db: &Db, id: i64, today: Day) -> Result<Quarter> {
 mod tests {
     use super::*;
     use crate::db::open_memory;
+    use crate::focus::{self, Session, Target};
     use crate::reading::{self, NewBook};
     use crate::routines::{self, Kind, Part, Routine};
     use crate::tasks::{self, TaskInput};
@@ -258,6 +285,47 @@ mod tests {
         assert_eq!(ids.map(|id| routines::get(&db, id).unwrap().goal_id), [Some(new), Some(new), Some(other)]);
         delete(&db, new).unwrap();
         assert_eq!(routines::get(&db, ids[0]).unwrap().goal_id, None, "the routine stays");
+    }
+
+    fn focus(db: &Db, source: Source, goal_id: Option<i64>, seconds: u32) {
+        let target = Target { source, list_id: None, goal_id, title: "s".into() };
+        focus::save(db, &Session { row: None, target, started: 0, ended: 0, seconds, note: String::new() }, day(2, 11)).unwrap();
+    }
+
+    #[test]
+    fn focus_time_adds_up_per_goal_and_a_first_goal_takes_what_was_before() {
+        let db = open_memory();
+        let (a, b) = (add(&db, "a", Q1, None).unwrap(), add(&db, "b", Q1, None).unwrap());
+        for n in 1..=2 {
+            let t = TaskInput { title: format!("t{n}"), quadrant: 1, list_id: None, due: None, goal_id: None };
+            tasks::add(&db, &t).unwrap();
+        }
+        focus(&db, Source::Task(1), None, 60);
+        focus(&db, Source::Task(1), Some(b), 100);
+        focus(&db, Source::Task(2), None, 1000);
+        focus(&db, Source::Free, None, 1000);
+        claim(&db, Source::Task(1), a).unwrap();
+        assert_eq!(focus_seconds(&db).unwrap(), HashMap::from([(a, 60), (b, 100)]));
+        claim(&db, Source::Free, a).unwrap();
+        assert_eq!(focus_seconds(&db).unwrap()[&a], 60, "nobody knows what that was for");
+    }
+
+    #[test]
+    fn a_subject_serves_the_goal_of_its_routine() {
+        let db = open_memory();
+        let goal = add(&db, "Pass the exam", Q1, None).unwrap();
+        let (math, other) = (tasks::add_list(&db, "Math").unwrap(), tasks::add_list(&db, "Physics").unwrap());
+        let study = |goal_id, stopped| {
+            let kind = Kind::Minutes { target: 60, list_id: Some(math) };
+            let r = Routine { id: 0, title: "Study".into(), part: Part::Day, kind, weekdays: 127, goal_id, stopped: false };
+            let id = routines::add(&db, &r, day(2, 11)).unwrap();
+            db.conn.execute("UPDATE routine SET stopped = ?2 WHERE id = ?1", params![id, stopped]).unwrap();
+        };
+        study(None, false);
+        study(Some(goal), true);
+        assert_eq!(of_subject(&db, math).unwrap(), None);
+        study(Some(goal), false);
+        assert_eq!((of_subject(&db, math).unwrap(), of_subject(&db, other).unwrap()), (Some(goal), None));
     }
 
     #[test]
