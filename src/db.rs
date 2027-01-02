@@ -55,6 +55,12 @@ pub struct Db {
 pub enum OpenError {
     Unreadable { newest_copy: Option<PathBuf>, detail: String },
     Io(std::io::Error),
+    /// The copy before an upgrade could not be written, so nothing was changed.
+    NoCopy(std::io::Error),
+    /// The upgrade was taken back, so nothing was changed. `copy` was written before it.
+    Upgrade { copy: Option<PathBuf>, detail: String },
+    /// Made by a newer version. Names the copy from before that upgrade.
+    Newer(Option<PathBuf>),
 }
 
 /// An error for input that the screen should have caught.
@@ -93,6 +99,15 @@ fn is_damage(e: &rusqlite::Error, has_copies: bool) -> bool {
 }
 
 pub fn open(path: &Path, today: Day) -> Result<Db, OpenError> {
+    open_data(path, today, true)
+}
+
+/// Like `open`, for a user who agreed to an upgrade without a copy.
+pub fn open_without_copy(path: &Path, today: Day) -> Result<Db, OpenError> {
+    open_data(path, today, false)
+}
+
+fn open_data(path: &Path, today: Day, needs_copy: bool) -> Result<Db, OpenError> {
     let folder = path.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(folder).map_err(OpenError::Io)?;
     let damaged = |detail: String| OpenError::Unreadable { newest_copy: newest_copy(path, today), detail };
@@ -116,12 +131,54 @@ pub fn open(path: &Path, today: Day) -> Result<Db, OpenError> {
         return Err(damaged(check));
     }
     let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(failed)?;
-    // Before an upgrade changes anything, and also when today has a copy already.
-    let before = if (1..VERSION).contains(&version) { write_copy(&conn, path, today).err() } else { None };
+    if version > VERSION {
+        return Err(OpenError::Newer(upgrade_copy(path)));
+    }
+    if (1..VERSION).contains(&version) {
+        let copy = match copy_before_upgrade(&conn, path, version, today) {
+            Err(e) if needs_copy => return Err(OpenError::NoCopy(e)),
+            copy => copy.ok(),
+        };
+        if let Err(e) = upgrade(&conn) {
+            // The step was taken back, so the copy holds nothing that the file does not. Starts that fail must not pile up.
+            let same = conn.query_row("PRAGMA user_version", [], |r| r.get(0)) == Ok(version);
+            let copy = copy.filter(|copy| !same || fs::remove_file(copy).is_err());
+            return Err(OpenError::Upgrade { copy, detail: e.to_string() });
+        }
+    }
     let mut db = prepare(conn).map_err(failed)?;
     // A failed copy (full disk) must not keep the user out of their data.
-    db.copy_error = before.or(daily_copy(&db, path, today).err()).map(|e| e.to_string());
+    db.copy_error = daily_copy(&db, path, today).err().map(|e| e.to_string());
     Ok(db)
+}
+
+/// Copies the data as the old version left it. Neither the seven daily copies nor Restore touch this file.
+fn copy_before_upgrade(conn: &Connection, path: &Path, version: i64, today: Day) -> std::io::Result<PathBuf> {
+    let backups = backups(path);
+    fs::create_dir_all(&backups)?;
+    let start = format!("{}-version-{version}-{today}", name_of(path));
+    let names = std::iter::once(format!("{start}.db")).chain((2..).map(|n| format!("{start}-{n}.db")));
+    let copy = names.map(|name| backups.join(name)).find(|copy| !copy.exists()).unwrap();
+    copy_to(conn, path, &copy)?;
+    Ok(copy)
+}
+
+/// The newest copy from before an upgrade that this version can open.
+pub fn upgrade_copy(path: &Path) -> Option<PathBuf> {
+    let start = format!("{}-version-", name_of(path));
+    let parts = |copy: &PathBuf| {
+        let name = name_of(copy);
+        let (version, rest) = name.strip_prefix(&start)?.split_once('-')?;
+        let day: Day = rest.get(..10)?.parse().ok()?;
+        let number: u32 = rest[10..].strip_prefix('-').map_or(Some(1), |n| n.parse().ok())?;
+        version.parse().ok().filter(|v: &i64| *v <= VERSION).map(|v| (day, v, number))
+    };
+    let files = fs::read_dir(backups(path)).into_iter().flatten().filter_map(|entry| Some(entry.ok()?.path()));
+    files.filter(|f| f.extension().is_some_and(|e| e == "db")).filter_map(|f| Some((parts(&f)?, f))).max().map(|(_, f)| f)
+}
+
+fn backups(path: &Path) -> PathBuf {
+    path.parent().unwrap_or(Path::new(".")).join("backups")
 }
 
 /// The copy to offer when the data cannot be read. One from a day the clock had wrong comes last.
@@ -154,19 +211,27 @@ pub fn open_memory() -> Db {
 }
 
 fn prepare(conn: Connection) -> Result<Db> {
-    conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;")?;
-    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    match version {
-        0 => conn.execute_batch(&format!("BEGIN; {TABLES} {STEP_2} {STEP_3} {STEP_4} COMMIT;"))?,
-        1 => conn.execute_batch(&format!("BEGIN; {STEP_2} {STEP_3} {STEP_4} COMMIT;"))?,
-        2 => conn.execute_batch(&format!("BEGIN; {STEP_3} {STEP_4} COMMIT;"))?,
-        3 => conn.execute_batch(&format!("BEGIN; {STEP_4} COMMIT;"))?,
-        VERSION => {}
-        _ => return Err(refused("It was made by a newer version of Tasksteady.")),
-    }
+    upgrade(&conn)?;
     // Not a step of its own: it changes no data, and an older version can still open the file.
     conn.execute_batch("CREATE INDEX IF NOT EXISTS session_day ON session(day);")?;
     Ok(Db { conn, copy_error: None })
+}
+
+/// Brings the tables to the present version, all steps or none.
+fn upgrade(conn: &Connection) -> Result<()> {
+    conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;")?;
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version == VERSION {
+        return Ok(());
+    }
+    let steps = [TABLES, STEP_2, STEP_3, STEP_4];
+    let Some(steps) = usize::try_from(version).ok().and_then(|done| steps.get(done..)) else {
+        return Err(refused("It was made by a newer version of Tasksteady."));
+    };
+    // Dropping an open transaction takes everything back.
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(&steps.concat())?;
+    tx.commit()
 }
 
 /// Copies the database to `backups` once per day and keeps the newest seven copies.
@@ -183,26 +248,26 @@ pub fn copy_now(db: &Db, path: &Path, today: Day) -> std::io::Result<()> {
 }
 
 fn copy_path(path: &Path, day: Day) -> PathBuf {
-    let folder = path.parent().unwrap_or(Path::new("."));
-    folder.join("backups").join(format!("{}-{day}.db", name_of(path)))
+    backups(path).join(format!("{}-{day}.db", name_of(path)))
 }
 
 fn write_copy(conn: &Connection, path: &Path, today: Day) -> std::io::Result<()> {
-    let folder = path.parent().unwrap_or(Path::new("."));
-    let backups = folder.join("backups");
-    let copy = copy_path(path, today);
-    fs::create_dir_all(&backups)?;
-    let unfinished = backups.join(format!("{}-{}.tmp", name_of(path), std::process::id()));
-    if unfinished.exists() {
-        fs::remove_file(&unfinished)?;
-    }
-    conn.execute("VACUUM INTO ?1", [unfinished.to_string_lossy()]).map_err(std::io::Error::other)?;
-    fs::rename(&unfinished, &copy)?;
+    fs::create_dir_all(backups(path))?;
+    copy_to(conn, path, &copy_path(path, today))?;
     let all = copies(path);
     for old in &all[..all.len().saturating_sub(COPIES)] {
         fs::remove_file(old)?;
     }
     Ok(())
+}
+
+fn copy_to(conn: &Connection, path: &Path, copy: &Path) -> std::io::Result<()> {
+    let unfinished = backups(path).join(format!("{}-{}.tmp", name_of(path), std::process::id()));
+    if unfinished.exists() {
+        fs::remove_file(&unfinished)?;
+    }
+    conn.execute("VACUUM INTO ?1", [unfinished.to_string_lossy()]).map_err(std::io::Error::other)?;
+    fs::rename(&unfinished, copy)
 }
 
 /// Copies carry the name of their data file, because a folder can hold several.
@@ -212,9 +277,8 @@ fn name_of(path: &Path) -> String {
 
 /// Daily copies of this data file, oldest first.
 fn copies(path: &Path) -> Vec<PathBuf> {
-    let folder = path.parent().unwrap_or(Path::new("."));
     let start = format!("{}-", name_of(path));
-    let mut found: Vec<PathBuf> = fs::read_dir(folder.join("backups"))
+    let mut found: Vec<PathBuf> = fs::read_dir(backups(path))
         .into_iter()
         .flatten()
         .filter_map(|entry| Some(entry.ok()?.path()))
@@ -374,7 +438,7 @@ mod tests {
         let db = open(&path, day(11)).unwrap();
         let version: i64 = db.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
         let wish: String = db.conn.query_row("SELECT title FROM wish", [], |r| r.get(0)).unwrap();
-        assert_eq!((version, wish.as_str()), (4, "See the northern lights"));
+        assert_eq!((version, wish.as_str()), (VERSION, "See the northern lights"));
     }
 
     #[test]
@@ -451,7 +515,7 @@ mod tests {
         for _ in 0..2 {
             let db = open(&path, day(11)).unwrap();
             let version: i64 = db.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-            assert_eq!(version, 4);
+            assert_eq!(version, VERSION);
             assert_eq!(book_days(&db), [(Some(1), "2027-02-10".into(), 12), (Some(2), "2027-02-10".into(), 8)]);
         }
         let db = open(&path, day(11)).unwrap();
@@ -509,7 +573,7 @@ mod tests {
         let path = folder().join("tasksteady.db");
         drop(open(&path, day(11)).unwrap());
         Connection::open(&path).unwrap().execute_batch("PRAGMA user_version = 9;").unwrap();
-        assert!(matches!(open(&path, day(11)), Err(OpenError::Io(_))));
+        assert!(matches!(open(&path, day(11)), Err(OpenError::Newer(None))));
     }
 
     #[test]
@@ -603,13 +667,88 @@ mod tests {
     fn an_upgrade_is_copied_before_it_happens() {
         let dir = folder();
         let path = dir.join("tasksteady.db");
-        Connection::open(&path).unwrap().execute_batch(&format!("{TABLES} {STEP_2}")).unwrap();
-        // Today's copy of an earlier start must give way to the state right before the upgrade.
+        at_version_2(&path);
         fs::create_dir_all(dir.join("backups")).unwrap();
         fs::write(dir.join("backups/tasksteady-2027-02-11.db"), b"older").unwrap();
         drop(open(&path, day(11)).unwrap());
-        assert_eq!(version_of(&dir.join("backups/tasksteady-2027-02-11.db")), 2);
-        assert_eq!(version_of(&path), 4);
+        let kept = dir.join("backups/tasksteady-version-2-2027-02-11.db");
+        assert_eq!((version_of(&kept), version_of(&path)), (2, VERSION));
+        assert_eq!(fs::read(dir.join("backups/tasksteady-2027-02-11.db")).unwrap(), b"older", "the copy of the day stays");
+        assert_eq!(upgrade_copy(&path), Some(kept));
+    }
+
+    fn at_version_2(path: &Path) {
+        Connection::open(path).unwrap().execute_batch(&format!("{TABLES} {STEP_2}")).unwrap();
+    }
+
+    #[test]
+    fn the_seven_days_ignore_upgrade_copies() {
+        let dir = folder();
+        let path = dir.join("tasksteady.db");
+        at_version_2(&path);
+        for d in 11..20 {
+            drop(open(&path, day(d)).unwrap());
+        }
+        assert!(dir.join("backups/tasksteady-version-2-2027-02-11.db").exists());
+        assert_eq!(copy_list(&path).len(), COPIES);
+    }
+
+    #[test]
+    fn a_second_upgrade_copy_of_a_day_gets_a_number() {
+        let dir = folder();
+        let path = dir.join("tasksteady.db");
+        at_version_2(&path);
+        drop(open(&path, day(11)).unwrap());
+        fs::remove_file(&path).unwrap();
+        at_version_2(&path);
+        drop(open(&path, day(11)).unwrap());
+        let second = dir.join("backups/tasksteady-version-2-2027-02-11-2.db");
+        assert_eq!(version_of(&second), 2);
+        assert_eq!(upgrade_copy(&path), Some(second));
+    }
+
+    #[test]
+    fn without_a_copy_nothing_is_upgraded() {
+        let dir = folder();
+        let path = dir.join("tasksteady.db");
+        at_version_2(&path);
+        // A file where the folder should be.
+        fs::write(dir.join("backups"), b"").unwrap();
+        assert!(matches!(open(&path, day(11)), Err(OpenError::NoCopy(_))));
+        assert_eq!(version_of(&path), 2);
+        assert!(open_without_copy(&path, day(11)).unwrap().copy_error.is_some());
+        assert_eq!(version_of(&path), VERSION);
+    }
+
+    #[test]
+    fn a_failed_upgrade_is_not_damage() {
+        let dir = folder();
+        let path = dir.join("tasksteady.db");
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(&format!("{TABLES} {STEP_2} {STEP_3} CREATE TABLE book_day_new(a);")).unwrap();
+        old.execute_batch("INSERT INTO wish(title) VALUES('Learn to sail');").unwrap();
+        drop(old);
+        fs::create_dir_all(dir.join("backups")).unwrap();
+        fs::write(dir.join("backups/tasksteady-2027-02-10.db"), b"older").unwrap();
+        for _ in 0..2 {
+            assert!(matches!(open(&path, day(11)), Err(OpenError::Upgrade { .. })));
+            assert_eq!((version_of(&path), wishes(&path)), (3, vec!["Learn to sail".to_string()]));
+            assert_eq!(upgrade_copy(&path), None, "starts that fail do not pile up copies");
+        }
+    }
+
+    #[test]
+    fn a_newer_file_names_the_copy_from_before() {
+        let dir = folder();
+        let path = dir.join("tasksteady.db");
+        drop(open(&path, day(11)).unwrap());
+        Connection::open(&path).unwrap().execute_batch("PRAGMA user_version = 99;").unwrap();
+        assert!(matches!(open(&path, day(11)), Err(OpenError::Newer(None))));
+        let copy = dir.join(format!("backups/tasksteady-version-{VERSION}-2027-02-11.db"));
+        fs::write(&copy, b"x").unwrap();
+        fs::write(dir.join("backups/tasksteady-version-98-2027-02-12.db"), b"x").unwrap();
+        let found = open(&path, day(12));
+        assert!(matches!(found, Err(OpenError::Newer(Some(c))) if c == copy), "only one this version can open");
     }
 
     #[test]

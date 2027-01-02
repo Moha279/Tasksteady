@@ -141,6 +141,10 @@ component Files inherits VerticalLayout {
             text: Data.copies.length == 0 ? "No backup yet" : "Go back to the data of an earlier day";
             if Data.copies.length > 0: Button { text: "Choose a day"; clicked => { root.chosen = { day: "", text: "" }; root.choosing = true; } }
         }
+        if Data.upgrade-copy != "": SettingRow {
+            title: "Backup from before the last upgrade";
+            text: Data.upgrade-copy + " in the folder backups. It is never deleted.";
+        }
     }
     if root.choosing: VerticalLayout {
         spacing: 8px;

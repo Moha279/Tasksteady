@@ -95,8 +95,9 @@ fn going_back(args: &[String]) -> Option<(Day, u32)> {
 
 /// Opens the data. If it cannot be read, nothing changes until the user decides.
 fn open_database(path: &std::path::Path) -> Option<Db> {
+    let mut open = db::open as fn(&std::path::Path, tasksteady::db::Day) -> Result<Db, OpenError>;
     loop {
-        match db::open(path, app::today()) {
+        match open(path, app::today()) {
             Ok(db) => return Some(db),
             Err(OpenError::Unreadable { newest_copy: Some(copy), detail }) => {
                 let question = format!(
@@ -121,6 +122,27 @@ fn open_database(path: &std::path::Path) -> Option<Db> {
                 let copy = db::newest_copy(path, app::today())
                     .map_or_else(String::new, |copy| format!("\n\nYour newest backup is:\n{}", copy.display()));
                 win::tell(&format!("{} cannot be opened: {e}{copy}", path.display()));
+                return None;
+            }
+            Err(OpenError::NoCopy(e)) => {
+                let question = format!(
+                    "Tasksteady could not make a backup before the upgrade: {e}.\n\n\
+                     Upgrade without a backup? Choose No to close Tasksteady without changes."
+                );
+                if !win::ask(&question) {
+                    return None;
+                }
+                open = db::open_without_copy;
+            }
+            Err(OpenError::Upgrade { copy, detail }) => {
+                let copy = copy.map_or_else(String::new, |copy| format!("\n\nA backup from before it is:\n{}", copy.display()));
+                win::tell(&format!("Your data could not be upgraded: {detail}.\n\nNothing was changed.{copy}"));
+                return None;
+            }
+            Err(OpenError::Newer(copy)) => {
+                let copy = copy
+                    .map_or_else(String::new, |copy| format!("\n\nThe backup from before that upgrade is:\n{}", copy.display()));
+                win::tell(&format!("{} was made by a newer version of Tasksteady.{copy}", path.display()));
                 return None;
             }
         }

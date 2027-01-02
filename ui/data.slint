@@ -111,6 +111,8 @@ export global Data {
     in property <string> update-new;
     // Newest first.
     in property <[CopyRow]> copies;
+    // The file name of the backup from before the last upgrade, if there is one.
+    in property <string> upgrade-copy;
     in property <string> version;
     // The list of licences is beside the program.
     in property <bool> licences;
