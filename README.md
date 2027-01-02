@@ -8,15 +8,17 @@ Tasks, routines, goals, reading, notes and a focus timer for Windows 11. While i
 
 Try the [interactive page](https://moha279.github.io/Tasksteady/) or watch the [full-HD tour](docs/media/demo.mp4).
 
-![A tour: tick off two things on Home, start the timer from a task, look at Goals and Notes](docs/images/tour.gif)
+![A tour: tick off two things on Home, see the lines to the goals on Today, start the timer from a task, look at Goals, Review and Notes](docs/images/tour.gif)
 
 ## What makes it different
 
 Many apps have a list, a habit tracker or a timer. In Tasksteady they work together, so you do things once and the rest follows.
 
-- **One line shows how steady you are.** Tasks and routines count together, as the share of your plan you did each day. From 80% on, it was a good day. You see the week or the month at a glance, not just a number of ticks.
+- **One ring a day shows how steady you are.** Tasks and routines count together, and the ring fills with the share of your plan you did. From 80% on, it was a good day. You see the week or the month at a glance, not just a number of ticks.
+- **You see why you do it.** On the Today page, a coloured line runs from a task or routine to the goal it helps. Finish it, and the line turns to full colour.
 - **Your focus time ticks off your routines.** Plan "Study, 60 minutes", start the timer, and the routine fills up by itself. At 60 minutes it is done.
 - **Books are part of your day.** Type in the pages you read once. The book moves to page 268 of 352, today's reading routine fills up, and your goal "Finish Walden" moves with it.
+- **A review each week.** One page shows what happened and which goals moved. Write down what worked and what you will change.
 - **Windows that get out of the way.** Minimize the timer, the list or the note to a thin line at the top edge of your screen. The timer's line still shows the time passing. One click brings each back.
 - **Timer, list and note float where you work.** Each one stays on top of your other apps, with its own transparency.
 - **Your eyes get a break too.** Switch on eye breaks, and every 20 minutes your screens turn black for 20 seconds, so you look into the distance.
@@ -39,10 +41,10 @@ Release build with 500 tasks and a year of days, on 2 January 2027. Memory is pr
 | Situation | Memory | CPU, one core |
 |---|---|---|
 | Timer window, idle | 4.0 MB | 0% |
-| Timer running, list and note floating | 8.4 MB | 0.09% |
-| All three minimized to lines | 8.4 MB | 0.06% |
-| Main window open, any page | 9.7 to 12.0 MB | up to 0.3% |
-| Eye break, screens black | 8.4 to 10.7 MB | up to 1% |
+| Timer running, list and note floating | 7.6 MB | 0.09% |
+| All three minimized to lines | 7.6 MB | 0.06% |
+| Main window open, any page | 9.4 to 11.9 MB | up to 0.3% |
+| Eye break, screens black (version 1.2.0) | 8.4 to 10.7 MB | up to 1% |
 
 CPU use has short peaks now and then. Measure it yourself with `tools\measure.ps1`.
 
@@ -50,13 +52,17 @@ CPU use has short peaks now and then. Measure it yourself with `tools\measure.ps
 
 ## What it does
 
-- **Home** shows how steady you are: one line with the share of your plan you did each day, by week or by month. Next to it is what is left for today.
-- **Today** has your routines on the left and a priority matrix on the right: urgent, important, both, neither.
+- **Home** has a ring for each day, by week or by month. Below it are your next tasks and routines, your goals and your numbers.
+- **Today** has the tasks you chose for the day, what is due, and your routines. Lines show which goal each one helps.
+- **Tasks** are sorted by priority: urgent and important, only important, only urgent, neither. There is also an inbox, the next seven days and your own lists.
 - **Focus** is a Pomodoro timer and a stopwatch. Press Start and go. You can pick a subject, a routine or a task, but you don't have to. Breaks start manually or automatically. Each session can take a note, and you can change what it was for.
 - **Routines** can be a simple tick, a number of minutes, or pages of a book. The week table shows what you did.
-- **Goals** are for this week, this quarter or the whole year. A goal can follow its tasks or a book.
+- **Goals** are for this week, this quarter or the whole year. A goal follows its tasks or a book and shows the focus time you gave it. Routines can belong to it too.
+- **Review** has one page for each week: your good days, focus time, finished tasks and pages, the progress of each goal, and two short notes.
 - **Notes** hold something for a moment. Copy it, then delete it.
 - **Settings** has your backups, the quick add shortcut, sound, updates and starting with Windows.
+
+Finished, moved or deleted a task by mistake? Click **Undo** at the bottom of the window. Deleted notes and focus sessions come back the same way.
 
 ### Three things stay on top of your other apps
 
@@ -80,7 +86,8 @@ Click **Eye breaks** on the Focus page to switch them on. Every 20 minutes a sma
 | ![Home](docs/images/home.png) | ![Today](docs/images/today.png) |
 | ![Tasks](docs/images/tasks.png) | ![Focus](docs/images/focus.png) |
 | ![Routines](docs/images/routines.png) | ![Goals](docs/images/goals.png) |
-| ![Notes](docs/images/notes.png) | ![Settings](docs/images/settings.png) |
+| ![Review](docs/images/review.png) | ![Notes](docs/images/notes.png) |
+| ![Settings](docs/images/settings.png) | |
 
 </details>
 

@@ -79,13 +79,46 @@ if (!matchMedia('(prefers-reduced-motion: reduce), (max-height: 500px)').matches
         <p class="hint">All tasks and notes on this page are samples.</p>
       </div>
     </div>
-    <div class="props"><img class="shot" src="images/home.png" width="1250" height="912" loading="lazy" alt="Tasksteady's Home page: a line chart of the week, today's list and the focus hours"></div>
+    <div class="props"><img class="shot" src="images/home.png" width="1250" height="912" loading="lazy" alt="Tasksteady's Home page: a ring for each day of the week, the next tasks and the goals"></div>
   </section>
 
   <section class="ch" id="morning" data-ch="morning">
     <div class="cap">
       <h2>Morning. Plan the day.</h2>
-      <p>Press <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Space</kbd> in any app and type. End with <b>!1</b> to <b>!4</b>, and the task lands where it belongs.</p>
+      <p>Choose your tasks for today. A line runs from a task or routine to the goal it helps.</p>
+      <p class="try">Try it: tick "Plan the training weeks" and watch its goal.</p>
+    </div>
+    <div class="props">
+      <div class="prop p-today"><div class="app">
+        <div class="tb"><img src="site/favicon.svg" width="18" height="18" alt="">Tasksteady<i></i><i></i><i></i></div>
+        <div class="tabrow" aria-hidden="true"><span>Home</span><span class=on>Today</span><span>Tasks</span><span>Focus</span><span>Routines</span><span>Goals</span><span>Review</span><span>Notes</span></div>
+        <div class="pgh"><b>Saturday</b><div class="track"><i data-share></i></div><span><span class="num" data-n>0</span> of 6 done<span data-more>, 5 more for a good day</span></span></div>
+        <div class="plan" id="plan">
+          <div>
+            <h3>Tasks for today</h3>
+            <label class="tick q1"><input type="checkbox" data-k="lab"><span>Hand in the lab report</span><svg class="star" aria-label="For today" role="img"><use href="#i-star"/></svg></label>
+            <label class="tick q2" data-goal="race"><input type="checkbox" data-k="weeks"><span>Plan the training weeks</span><svg class="star" aria-label="For today" role="img"><use href="#i-star"/></svg></label>
+            <h3>Routines</h3>
+            <label class="tick"><input type="checkbox" data-k="plan"><span>Plan the day</span></label>
+            <label class="tick" data-goal="race"><input type="checkbox" data-k="exercise"><span>Exercise</span></label>
+            <label class="tick"><input type="checkbox" data-k="study"><span>Study</span><em class="num"><span data-study>35</span> / 60 min</em></label>
+            <label class="tick" data-goal="walden"><input type="checkbox" data-k="read"><span>Read Walden</span><em class="num"><span data-read>0</span> / 5 pages</em></label>
+          </div>
+          <div class="aims">
+            <h3>Goals</h3>
+            <div class="aim-of race" id="aim-race"><b>Run a half marathon</b><div class="track"><i data-race></i></div><small><span class="num" data-race-n>0</span> of 2 tasks</small></div>
+            <div class="aim-of walden" id="aim-walden"><b>Finish Walden</b><div class="track"><i data-book></i></div><small>Page <span class="num" data-page>256</span> of 352</small></div>
+          </div>
+          <svg class="threads" id="threads" aria-hidden="true"></svg>
+        </div>
+      </div></div>
+    </div>
+  </section>
+
+  <section class="ch" id="capture" data-ch="capture">
+    <div class="cap">
+      <h2>A new task? Write it down in any app.</h2>
+      <p>Press <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Space</kbd> and type. End with <b>!1</b> to <b>!4</b> to set the priority, and the task lands where it belongs.</p>
       <p class="try">Try it: write a task and press Enter.</p>
       <p class="sr" id="quick-say" aria-live="polite"></p>
     </div>
@@ -95,20 +128,14 @@ if (!matchMedia('(prefers-reduced-motion: reduce), (max-height: 500px)').matches
         <input id="quick-in" type="text" maxlength="60" placeholder="Write a task. End with !1 to !4" enterkeyhint="done">
         <button type="submit">Add</button>
       </form>
-      <div class="prop p-today"><div class="app">
+      <div class="prop p-tasks"><div class="app">
         <div class="tb"><img src="site/favicon.svg" width="18" height="18" alt="">Tasksteady<i></i><i></i><i></i></div>
-        <div class="tabrow" aria-hidden="true"><span>Home</span><span class=on>Today</span><span>Tasks</span><span>Focus</span><span>Routines</span><span>Goals</span><span>Notes</span></div>
-        <div class="pgh"><b>Saturday</b><div class="track"><i data-share></i></div><span>Today's plan: <span class="num" data-n>0</span> of 6 done</span></div>
+        <div class="tabrow" aria-hidden="true"><span>Home</span><span>Today</span><span class=on>Tasks</span><span>Focus</span><span>Routines</span><span>Goals</span><span>Review</span><span>Notes</span></div>
         <div class="cols">
-          <div class="routines"><h3>Routines</h3>
-            <label class="tick"><input type="checkbox" data-k="plan"><span>Plan the day</span></label>
-            <label class="tick"><input type="checkbox" data-k="exercise"><span>Exercise</span></label>
-            <label class="tick"><input type="checkbox" data-k="study"><span>Study</span><em class="num"><span data-study>35</span> / 60 min</em></label>
-            <label class="tick"><input type="checkbox" data-k="read"><span>Read Walden</span><em class="num"><span data-read>0</span> / 5 pages</em></label>
-          </div>
+          <ul class="side" aria-hidden="true"><li class="on">Priorities</li><li>Inbox</li><li>Next 7 days</li><li class="head">My lists</li><li>Math</li><li>Physics</li></ul>
           <div class="matrix" id="matrix">
-            <div class="quad q1" data-q="1"><h3>Urgent and important <span class="num">!1</span></h3><ul><li><label class="tick q1"><input type="checkbox" data-k="lab"><span>Hand in the lab report</span><svg class="star" aria-label="Starred for today" role="img"><use href="#i-star"/></svg></label></li><li><label class="tick q1"><input type="checkbox"><span>Summarise chapter 3</span></label></li></ul></div>
-            <div class="quad q2" data-q="2"><h3>Important, not urgent <span class="num">!2</span></h3><ul><li><label class="tick q2"><input type="checkbox" data-k="weeks"><span>Plan the training weeks</span><svg class="star" aria-label="Starred for today" role="img"><use href="#i-star"/></svg></label></li></ul></div>
+            <div class="quad q1" data-q="1"><h3>Urgent and important <span class="num">!1</span></h3><ul><li><label class="tick q1"><input type="checkbox" data-k="lab"><span>Hand in the lab report</span><svg class="star" aria-label="For today" role="img"><use href="#i-star"/></svg></label></li><li><label class="tick q1"><input type="checkbox"><span>Summarise chapter 3</span></label></li></ul></div>
+            <div class="quad q2" data-q="2"><h3>Important, not urgent <span class="num">!2</span></h3><ul><li><label class="tick q2"><input type="checkbox" data-k="weeks"><span>Plan the training weeks</span><svg class="star" aria-label="For today" role="img"><use href="#i-star"/></svg></label></li></ul></div>
             <div class="quad q3" data-q="3"><h3>Urgent, not important <span class="num">!3</span></h3><ul><li><label class="tick q3"><input type="checkbox"><span>Return the library books</span></label></li></ul></div>
             <div class="quad q4" data-q="4"><h3>Neither <span class="num">!4</span></h3><ul><li><label class="tick q4"><input type="checkbox"><span>Sort old photos</span></label></li></ul></div>
           </div>
@@ -198,39 +225,38 @@ if (!matchMedia('(prefers-reduced-motion: reduce), (max-height: 500px)').matches
 
   <section class="ch dark" id="night" data-ch="night">
     <div class="cap">
-      <h2>Night. The day becomes one point.</h2>
-      <p>It is the share of your plan you did. From 80% on, it was a good day.</p>
+      <h2>Night. The day becomes a ring.</h2>
+      <p>It fills with the share of your plan you did. From 80% on, it was a good day.</p>
       <p class="say" aria-live="polite"><span class="num"><span data-n>0</span> of 6 done.</span> <span data-msg>5 more and today is a good day.</span></p>
     </div>
     <div class="props">
       <div class="prop p-home"><div class="app">
         <div class="tb"><img src="site/favicon.svg" width="18" height="18" alt="">Tasksteady<i></i><i></i><i></i></div>
-        <div class="tabrow" aria-hidden="true"><span class=on>Home</span><span>Today</span><span>Tasks</span><span>Focus</span><span>Routines</span><span>Goals</span><span>Notes</span></div>
-        <div class="cols home">
-          <div class="card"><h3>How steady you are</h3>
-            <div class="plot" id="plot" role="img" aria-label="Share of the plan done each day: Monday 100%, Tuesday 75%, Wednesday 100%, Thursday 50%, Friday 75%. Saturday is today.">
-              <div class="axis" aria-hidden="true"><span style="top:0">100%</span><span style="top:50%">50%</span><span style="top:100%">0%</span></div>
-              <div class="area" aria-hidden="true">
-                <div class="rule" style="top:0"></div><div class="rule" style="top:50%"></div><div class="rule" style="top:100%"></div>
-                <div class="good"><span>Good day: 80%</span></div>
-                <svg id="reveal" viewBox="0 0 600 100" preserveAspectRatio="none">
-                  <path class="fill" d="M0 100V0L100 25 200 0 300 50 400 25V100Z"/>
-                  <path class="week" d="M0 0 100 25 200 0 300 50 400 25"/>
-                  <path class="now" id="now-line" d="M400 25 500 100"/>
-                </svg>
-                <i class="dot" style="left:0;top:0"></i><i class="dot" style="left:16.667%;top:25%"></i><i class="dot" style="left:33.333%;top:0"></i><i class="dot" style="left:50%;top:50%"></i><i class="dot" style="left:66.667%;top:25%"></i>
-                <div class="today" id="today-dot" style="top:100%"><i></i><span class="num" id="today-pct">0%</span></div>
-              </div>
-              <div class="days" aria-hidden="true"><span style="left:0">Mon</span><span style="left:16.667%">Tue</span><span style="left:33.333%">Wed</span><span style="left:50%">Thu</span><span style="left:66.667%">Fri</span><b style="left:83.333%">Sat</b><span style="left:100%">Sun</span></div>
-            </div>
+        <div class="tabrow" aria-hidden="true"><span class=on>Home</span><span>Today</span><span>Tasks</span><span>Focus</span><span>Routines</span><span>Goals</span><span>Review</span><span>Notes</span></div>
+        <div class="home">
+          <div class="card"><h3>Your week</h3>
+            <p><b>2 good days so far.</b> <span data-too>5 more and today is one too.</span></p>
+            <ol class="rings" id="rings">
+              <li class="good past"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="44"/><circle class="arc" cx="50" cy="50" r="44" pathLength="100" stroke-dasharray="101 100"/><path d="m38 51 8 8 16-17"/></svg><span>Mon</span><b class="num">4 of 4</b></li>
+              <li class="past"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="44"/><circle class="arc" cx="50" cy="50" r="44" pathLength="100" stroke-dasharray="75 100"/><path d="m38 51 8 8 16-17"/></svg><span>Tue</span><b class="num">3 of 4</b></li>
+              <li class="good past"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="44"/><circle class="arc" cx="50" cy="50" r="44" pathLength="100" stroke-dasharray="101 100"/><path d="m38 51 8 8 16-17"/></svg><span>Wed</span><b class="num">4 of 4</b></li>
+              <li class="past"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="44"/><circle class="arc" cx="50" cy="50" r="44" pathLength="100" stroke-dasharray="50 100"/><path d="m38 51 8 8 16-17"/></svg><span>Thu</span><b class="num">2 of 4</b></li>
+              <li class="past"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="44"/><circle class="arc" cx="50" cy="50" r="44" pathLength="100" stroke-dasharray="75 100"/><path d="m38 51 8 8 16-17"/></svg><span>Fri</span><b class="num">3 of 4</b></li>
+              <li class="now" id="today-ring"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="44"/><circle class="arc" cx="50" cy="50" r="44" pathLength="100" stroke-dasharray="0 100" id="today-arc"/><path d="m38 51 8 8 16-17"/></svg><span>Today</span><b class="num"><span data-n>0</span> of 6</b></li>
+              <li><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="44"/><circle class="arc" cx="50" cy="50" r="44" pathLength="100" stroke-dasharray="0 100"/><path d="m38 51 8 8 16-17"/></svg><span>Sun</span></li>
+            </ol>
           </div>
-          <div class="card"><h3>Today <span class="num"><span data-n>0</span> of 6</span></h3>
+          <div class="card next"><h3>Next</h3>
           <label class="tick q1"><input type="checkbox" data-k="lab"><span>Hand in the lab report</span></label>
           <label class="tick q2"><input type="checkbox" data-k="weeks"><span>Plan the training weeks</span></label>
           <label class="tick"><input type="checkbox" data-k="exercise"><span>Exercise</span></label>
           <label class="tick"><input type="checkbox" data-k="study"><span>Study</span><em class="num"><span data-study>35</span> / 60 min</em></label>
           <label class="tick"><input type="checkbox" data-k="read"><span>Read Walden</span><em class="num"><span data-read>0</span> / 5 pages</em></label>
           <label class="tick"><input type="checkbox" data-k="plan"><span>Plan the day</span></label>
+          </div>
+          <div class="card goals"><h3>Goals</h3>
+            <div class="aim-of race"><b>Run a half marathon</b><small><span class="num" data-race-n>0</span> of 2 tasks</small><div class="track"><i data-race></i></div></div>
+            <div class="aim-of walden"><b>Finish Walden</b><small>Page <span class="num" data-page>256</span> of 352</small><div class="track"><i data-book></i></div></div>
           </div>
         </div>
       </div></div>
@@ -239,8 +265,8 @@ if (!matchMedia('(prefers-reduced-motion: reduce), (max-height: 500px)').matches
 
   <section class="ch dark" id="week" data-ch="week">
     <div class="cap">
-      <h2>One line shows how steady you are</h2>
-      <p>Tasks and routines count together, one point a day. A day ends at 04:00, so late work still counts for its evening.</p>
+      <h2>One ring a day shows how steady you are</h2>
+      <p>Tasks and routines count together. A day ends at 04:00, so late work still counts for its evening.</p>
     </div>
   </section>
 
@@ -266,10 +292,10 @@ if (!matchMedia('(prefers-reduced-motion: reduce), (max-height: 500px)').matches
       <thead><tr><th scope="col">What is open</th><th scope="col">Memory</th><th scope="col">CPU, one core</th></tr></thead>
       <tbody>
         <tr><th scope="row">Timer window, idle</th><td>4.0 MB</td><td>0%</td></tr>
-        <tr><th scope="row">Timer running, list and note floating</th><td>8.4 MB</td><td>0.09%</td></tr>
-        <tr><th scope="row">All three minimized to lines</th><td>8.4 MB</td><td>0.06%</td></tr>
-        <tr><th scope="row">Main window open, any page</th><td>9.7 to 12.0 MB</td><td>up to 0.3%</td></tr>
-        <tr><th scope="row">Eye break, screens black</th><td>8.4 to 10.7 MB</td><td>up to 1%</td></tr>
+        <tr><th scope="row">Timer running, list and note floating</th><td>7.6 MB</td><td>0.09%</td></tr>
+        <tr><th scope="row">All three minimized to lines</th><td>7.6 MB</td><td>0.06%</td></tr>
+        <tr><th scope="row">Main window open, any page</th><td>9.4 to 11.9 MB</td><td>up to 0.3%</td></tr>
+        <tr><th scope="row">Eye break, screens black (version 1.2.0)</th><td>8.4 to 10.7 MB</td><td>up to 1%</td></tr>
       </tbody>
     </table>
     <p class="fine">CPU use has short peaks now and then. Measured with 500 tasks and a year of history. The repository has a script, <code>tools\measure.ps1</code>, so you can measure it yourself.</p>
@@ -278,16 +304,17 @@ if (!matchMedia('(prefers-reduced-motion: reduce), (max-height: 500px)').matches
 
 <section class="screens" id="screens">
   <div class="wrap">
-    <h2>Eight pages, all one click away</h2>
+    <h2>Nine pages, all one click away</h2>
     <div class="tabs" id="tabs" aria-label="Pages of the app"></div>
   </div>
     <div class="panels" id="panels">
-      <figure id="p-home" data-tab="Home"><figcaption>How steady you are by week or by month, and what is left for today.</figcaption><img src="images/home.png" width="1250" height="912" loading="lazy" alt="Home page with the week chart, today's list and focus hours"></figure>
-      <figure id="p-today" data-tab="Today"><figcaption>Routines on the left. On the right, tasks sorted by urgent, important, both or neither.</figcaption><img src="images/today.png" width="1250" height="912" loading="lazy" alt="Today page with routines and the priority matrix"></figure>
-      <figure id="p-tasks" data-tab="Tasks"><figcaption>An inbox, the next seven days and your own lists. Pin one on the screen.</figcaption><img src="images/tasks.png" width="1250" height="912" loading="lazy" alt="Tasks page with the inbox and lists"></figure>
+      <figure id="p-home" data-tab="Home"><figcaption>A ring for each day, by week or by month. Below it, what comes next and your goals.</figcaption><img src="images/home.png" width="1250" height="912" loading="lazy" alt="Home page with a ring for each day of the week, the next tasks and the goals"></figure>
+      <figure id="p-today" data-tab="Today"><figcaption>The tasks you chose, what is due and your routines. The lines show which goal each one helps.</figcaption><img src="images/today.png" width="1250" height="912" loading="lazy" alt="Today page with tasks and routines on the left and lines to the goals on the right"></figure>
+      <figure id="p-tasks" data-tab="Tasks"><figcaption>By priority, as an inbox, for the next seven days or in your own lists. Pin one on the screen.</figcaption><img src="images/tasks.png" width="1250" height="912" loading="lazy" alt="Tasks page with four priorities: urgent and important, only important, only urgent, neither"></figure>
       <figure id="p-focus" data-tab="Focus"><figcaption>A Pomodoro timer, a stopwatch and eye breaks: every 20 minutes, 20 seconds to look away.</figcaption><img src="images/focus.png" width="1250" height="912" loading="lazy" alt="Focus page with the timer and hours per day"></figure>
       <figure id="p-routines" data-tab="Routines"><figcaption>A simple tick, a number of minutes or pages of a book. The table shows what you did.</figcaption><img src="images/routines.png" width="1250" height="912" loading="lazy" alt="Routines page with books and the week table"></figure>
-      <figure id="p-goals" data-tab="Goals"><figcaption>For this week, this quarter or the whole year. A goal can follow its tasks or a book.</figcaption><img src="images/goals.png" width="1250" height="912" loading="lazy" alt="Goals page with goals for the week, the quarter and the year"></figure>
+      <figure id="p-goals" data-tab="Goals"><figcaption>For this week, this quarter or the whole year. Link tasks, routines or a book to each one.</figcaption><img src="images/goals.png" width="1250" height="912" loading="lazy" alt="Goals page with goals for the week, the quarter and the year"></figure>
+      <figure id="p-review" data-tab="Review"><figcaption>One page a week: what happened, which goals moved, what worked and what you will change.</figcaption><img src="images/review.png" width="1250" height="912" loading="lazy" alt="Review page with the numbers of a week, the progress of each goal, two notes and the weekly goals"></figure>
       <figure id="p-notes" data-tab="Notes"><figcaption>Hold something for a moment. Copy it, then delete it.</figcaption><img src="images/notes.png" width="1250" height="912" loading="lazy" alt="Notes page with yellow notes"></figure>
       <figure id="p-settings" data-tab="Settings"><figcaption>Your backups, the quick add shortcut, sound and updates.</figcaption><img src="images/settings.png" width="1250" height="912" loading="lazy" alt="Settings page with the data folder, backups and restore"></figure>
     </div>
